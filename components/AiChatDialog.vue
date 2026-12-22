@@ -574,9 +574,7 @@ function startNewSession() {
  */
 function openHistoryPanel() {
   showHistoryPanel.value = true
-  if (conversations.value.length === 0) {
-    loadConversations()
-  }
+  loadConversations()
 }
 
 /**
