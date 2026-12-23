@@ -73,14 +73,21 @@ export interface ErrorPayload {
   message: string
 }
 
+/** 服务端确认的轮次终态；旧后端可能不返回该字段。 */
+export type DoneStatus = 'COMPLETED' | 'STOPPED' | 'FAILED' | 'INTERRUPTED'
+
 /** DONE 消息 payload */
 export interface DonePayload {
   /** 停止原因 */
   reason: string
   /** 模型 ID（模型标识字符串，如 `deepseek-v4-flash`） */
   modelId?: IdType
-  /** 调用耗时（毫秒） */
-  time?: number
+  /** 调用耗时（毫秒）；后端 Long 序列化配置下也可能以字符串返回 */
+  time?: number | string
+  /** 服务端确认的轮次终态 */
+  status?: DoneStatus
+  /** 各连续思考/工具折叠组的耗时（毫秒），按发生顺序排列 */
+  groupDurations?: Array<number | string>
 }
 
 /** Tool Call 告知消息 payload（已废弃，由 TOOL_CALL_START + TOOL_CALL_END 替代） */

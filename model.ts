@@ -1,64 +1,111 @@
 import type { IdType } from 'sfc-common/model'
 
-/** 聊天消息 */
-export type ChatMessage = ToolMessage | TextMessage | DoneInfo | SystemMessage
+/** 一轮 AI 处理的生命周期状态。 */
+export type ChatTurnStatus = 'running' | 'completed' | 'stopped' | 'failed' | 'interrupted' | 'unknown'
 
-/** 工具消息 */
-export type ToolMessage = {
-  role: 'tool',
+/** 工具调用生命周期状态。 */
+export type ToolCallStatus = 'pending' | 'SUCCESS' | 'ERROR' | 'CANCELLED'
 
-  /** 工具调用唯一 id，用于关联 TOOL_CALL_START 与 TOOL_CALL_END */
+/** 单段思考内容，属于一个 AI 处理轮次。 */
+export interface ReasoningProcessItem {
+  /** 处理项类型，用于和正文、工具调用区分 */
+  kind: 'reasoning'
+  /** 在当前轮次内稳定的处理项 ID */
   id: string
+  /** 累积的 Markdown 思考文本 */
+  content: string
+  /** 客户端首次收到本段思考的毫秒时间戳，历史记录可能不存在 */
+  createdAt?: number
+}
 
+/** 单段助手正文；每条正文消息独立展示，并作为前后折叠组的分割。 */
+export interface TextProcessItem {
+  /** 处理项类型，用于和思考、工具调用区分 */
+  kind: 'text'
+  /** 在当前轮次内稳定的处理项 ID */
+  id: string
+  /** 累积的 Markdown 正文 */
+  content: string
+  /** 客户端首次收到本段正文的毫秒时间戳，用于界定前一个折叠组的结束时间 */
+  createdAt?: number
+}
+
+/** 一次工具调用及其执行状态。 */
+export interface ToolProcessItem {
+  /** 处理项类型，用于和思考、正文区分 */
+  kind: 'tool'
+  /** 工具调用唯一 ID，用于关联开始与结束事件 */
+  id: string
   /** 工具名称 */
   name: string
-
-  /** 调用参数 */
+  /** 工具入参，JSON 字符串 */
   arguments: string
-
-  /** 调用结果（TOOL_CALL_START 时不存在，TOOL_CALL_END 时设置） */
+  /** 工具执行结果，开始事件到达时不存在 */
   result?: string
-
-  /**
-   * 工具调用状态：
-   * - `pending` — 进行中
-   * - `SUCCESS` — 执行成功
-   * - `ERROR` — 执行失败，见 {@link errorMessage}
-   * - `CANCELLED` — 被用户中断
-   */
-  status: 'pending' | 'SUCCESS' | 'ERROR' | 'CANCELLED'
-
-  /** 错误信息（`ERROR` 或 `CANCELLED` 时有值） */
+  /** 工具失败或中止时的错误信息 */
   errorMessage?: string
+  /** 当前执行状态 */
+  status: ToolCallStatus
+  /** 客户端首次收到本次工具调用的毫秒时间戳，历史记录可能不存在 */
+  createdAt?: number
 }
 
-/** 对话消息 */
-export type TextMessage = {
-  /** 角色：'user' | 'ai' */
-  role: 'user' | 'ai'
-  /** 消息内容（AI 消息为累积的 markdown 文本） */
-  content: string
-  /** 思维链内容（LLM 思考期间输出，作为独立消息展示，与 content 互斥） */
-  reasoningContent?: string
-}
+/** 处理块时间线中有序排列的一种内容。 */
+export type ChatTurnItem = ReasoningProcessItem | TextProcessItem | ToolProcessItem
 
-/** DONE 完成信息 */
-export type DoneInfo = {
-  role: 'done'
-  /** 模型 ID（模型标识字符串，如 `deepseek-v4-flash`） */
-  modelId: IdType
-  /** 调用耗时（毫秒） */
-  time: number
-  /** 停止原因：'已完成' | '已停止' */
+/** 可以进入连续折叠组的处理项：思考与工具调用。 */
+export type FoldProcessItem = ReasoningProcessItem | ToolProcessItem
+
+/**
+ * 从一次用户发送开始，到本轮 AI 结束为止的完整处理轮次。
+ *
+ * 思考、成段正文和工具调用按发生顺序保存在 {@link items} 中；连续的正文增量
+ * 会合并到同一个正文处理项。展示层按正文项切分轮次，只把正文之间相邻的思考和
+ * 工具调用折叠成组，并在组内根据相邻工具调用计算工具分组。
+ */
+export interface ChatTurn {
+  /** 当前聊天页面内稳定的轮次 ID */
+  id: string
+  /** 用户发送的消息正文；仅异常历史数据可能为空 */
+  userContent: string
+  /** 按发生顺序排列的处理项 */
+  items: ChatTurnItem[]
+  /** 轮次生命周期状态 */
+  status: ChatTurnStatus
+  /** 客户端开始处理的毫秒时间戳，用于运行中计时 */
+  startedAt?: number
+  /** 结束时冻结的耗时（毫秒） */
+  durationMs?: number
+  /** 本轮在本客户端结束的毫秒时间戳，用于冻结末尾折叠组的实时计时 */
+  finishedAt?: number
+  /** 服务端返回的各外层折叠组耗时（毫秒），按发生顺序排列 */
+  groupDurations?: number[]
+  /** 服务端返回的模型标识 */
+  modelId?: string
+  /** 服务端返回的结束原因或本地错误提示 */
   reason?: string
 }
 
-/** 系统提示消息（如授权模式切换确认） */
-export type SystemMessage = {
-  role: 'system'
-  /** 提示内容，如 "授权模式已切换为: 完全授权" */
+/** 独立于处理轮次展示的系统提示，如授权模式切换确认。 */
+export interface SystemNoticeEntry {
+  /** 对话条目类型 */
+  type: 'notice'
+  /** 当前聊天页面内稳定的提示 ID */
+  id: string
+  /** 系统提示正文 */
   content: string
 }
+
+/** 对话列表中的一个处理轮次条目。 */
+export interface ChatTurnEntry {
+  /** 对话条目类型 */
+  type: 'turn'
+  /** 处理轮次数据 */
+  turn: ChatTurn
+}
+
+/** 对话消息列表中的条目，系统提示与轮次保持原有相对顺序。 */
+export type ConversationEntry = ChatTurnEntry | SystemNoticeEntry
 
 /** 聊天请求体 */
 export interface ChatRequest {
@@ -139,10 +186,10 @@ export interface ConversationHistoryVo {
   messages: HistoryMessageVo[]
 }
 
-/** 历史消息 VO（对应后端 HistoryMessageVo，兼容前端 ChatMessage 联合类型） */
+/** 历史消息 VO（对应后端 HistoryMessageVo，含新增的历史结束记录） */
 export interface HistoryMessageVo {
-  /** 角色：user / ai / tool */
-  role: 'user' | 'ai' | 'tool'
+  /** 角色：user / ai / tool；新后端额外返回用于结束一轮的 done */
+  role: 'user' | 'ai' | 'tool' | 'done'
   /** 消息文本内容（user / ai） */
   content?: string
   /** 推理思考内容（ai） */
@@ -155,10 +202,18 @@ export interface HistoryMessageVo {
   arguments?: string
   /** 工具执行结果（tool） */
   result?: string
-  /** 工具调用状态：pending / done / SUCCESS / ERROR / CANCELLED（tool） */
+  /** 工具调用状态（tool）或轮次结束状态（done） */
   status?: string
   /** 错误信息（tool，ERROR 或 CANCELLED 时有值） */
   errorMessage?: string
+  /** 轮次耗时（毫秒，done）；后端 Long 可能以字符串返回 */
+  time?: number | string
+  /** 模型标识（done） */
+  modelId?: IdType
+  /** 结束原因（done） */
+  reason?: string
+  /** 各连续思考/工具折叠组的耗时（毫秒，done），按发生顺序排列 */
+  groupDurations?: Array<number | string>
 }
 
 /** 权限审批请求（UI 显示用） */
@@ -239,5 +294,3 @@ export interface SensitiveToolCallQueryParam {
   /** 结束时间（毫秒时间戳，可选） */
   endTime?: number
 }
-
-

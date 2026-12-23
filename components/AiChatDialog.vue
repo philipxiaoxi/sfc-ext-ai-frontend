@@ -52,9 +52,9 @@
               @click="drawerOpen = false"
             />
           </div>
-          <div ref="messagesContainer" class="ai-messages flex-grow-1 overflow-y-auto px-4 py-4 d-flex flex-column">
+          <div ref="messagesContainer" class="ai-messages flex-grow-1 overflow-y-auto px-4 d-flex flex-column">
             <div
-              v-if="messages.length === 0"
+              v-if="entries.length === 0"
               class="flex-grow-1 d-flex flex-column text-medium-emphasis"
             >
               <!-- 列表模式：顶部显示最近对话列表 -->
@@ -72,143 +72,33 @@
               </div>
             </div>
 
-            <!-- 对话消息列表 -->
-            <div
-              v-for="(msg, i) in messages"
-              :key="i"
-              :class="['d-flex ga-3 mb-4', msg.role === 'user' ? 'flex-row-reverse' : '']"
-            >
-              <!-- 显示 AI助手 或 用户 的聊天头像 -->
-              <div v-if="msg.role !== 'tool' && msg.role !== 'done' && msg.role !== 'system'" class="message-avatar flex-shrink-0">
-                <UserAvatar
-                  v-if="msg.role == 'user'"
-                  :size="32"
-                  :uid="uid"
-                />
-                <VAvatar
-                  v-else
-                  size="32"
-                  variant="tonal"
-                >
-                  <VIcon
-                    color="primary"
-                    icon="mdi-robot"
-                    size="18"
-                  />
-                </VAvatar>
-              </div>
-              
-              <!-- 工具调用消息 -->
-              <div v-if="msg.role === 'tool'" class="ml-12">
-                <div class="d-flex align-center tip toggle-args" @click="toggleArgs(i)">
-                  <VIcon
-                    :icon="expandedArgs[i] ? 'mdi-chevron-down' : 'mdi-chevron-right'"
-                    size="14"
-                    class="mr-1"
-                  />
-                  <VIcon icon="mdi-wrench-outline" class="mr-1" size="14" />
-                  <span class="mr-1">{{ msg.name }}</span>
-                  <!-- 进行中：旋转加载图标 -->
-                  <VIcon
-                    v-if="msg.status === 'pending'"
-                    icon="mdi-loading mdi-spin"
-                    color="primary"
-                    class="mr-2"
-                    size="14"
-                  />
-                  <!-- 成功：绿色对号 -->
-                  <VIcon
-                    v-else-if="msg.status === 'SUCCESS'"
-                    icon="mdi-check-circle"
-                    color="success"
-                    class="mr-2"
-                    size="14"
-                  />
-                  <!-- 失败：红色警告 -->
-                  <VIcon
-                    v-else-if="msg.status === 'ERROR'"
-                    icon="mdi-alert-circle"
-                    color="error"
-                    class="mr-2"
-                    size="14"
-                  />
-                  <!-- 中断：灰色停止 -->
-                  <VIcon
-                    v-else-if="msg.status === 'CANCELLED'"
-                    icon="mdi-cancel"
-                    color="disabled"
-                    class="mr-2"
-                    size="14"
-                  />
-                </div>
-                <div v-show="expandedArgs[i]" class="mt-1">
-                  <pre class="tool-args-pre tip pa-2 ma-0">IN: {{ msg.arguments }} <br>OUT: {{ msg.result || msg.errorMessage || '(无返回)' }}</pre>
-                </div>
-              </div>
-
-              <!-- DONE 信息 -->
-              <div v-else-if="msg.role === 'done'" class="d-flex justify-center ml-12">
-                <span class="tip" style="font-size: 12px;">
-                  {{ msg.modelId }} · {{ formatElapsedTime(msg.time) }}
-                  <template v-if="msg.reason">
-                    · {{ msg.reason }}
-                  </template>
-                </span>
-              </div>
-
-              <!-- 系统提示消息（如授权模式切换确认） -->
-              <div v-else-if="msg.role === 'system'" class="d-flex justify-center ml-12">
+            <!-- 对话消息列表：系统提示独立展示，其余内容按用户轮次分组 -->
+            <template v-for="entry in entries" :key="entry.type === 'turn' ? entry.turn.id : entry.id">
+              <div v-if="entry.type === 'notice'" class="d-flex justify-center mb-4">
                 <span class="system-message-tip">
                   <VIcon icon="mdi-shield-account-outline" size="12" />
-                  {{ msg.content }}
+                  {{ entry.content }}
                 </span>
               </div>
 
-              <!-- AI助手 或 用户对话内容消息 -->
-              <div
-                v-if="msg.role !== 'tool' && msg.role !== 'done' && msg.role !== 'system'"
-                :class="[
-                  'message-bubble px-4 py-2',
-                  msg.role === 'user'
-                    ? 'bg-primary text-on-primary rounded-lg rounded-br-0'
-                    : 'bg-surface text-on-surface rounded-lg rounded-bl-0'
-                ]"
-              >
-                <template v-if="msg.role === 'ai'">
-                  <!-- 思维链 -->
-                  <div
-                    v-if="msg.reasoningContent !== undefined"
-                  >
-                    <div
-                      class="d-flex align-center ga-1 thinking-toggle thinking-bubble"
-                      @click="toggleThinking(i)"
-                    >
-                      <VIcon
-                        :icon="expandedThinking[i] ? 'mdi-chevron-down' : 'mdi-chevron-right'"
-                        size="16"
-                      />
-                      <div class="text-caption font-weight-medium tip">
-                        Thinking
-                      </div>
-                    </div>
-                    <div v-show="expandedThinking[i]">
-                      <div class="thinking-bubble px-1 py-1 text-on-surface">
-                        <MarkdownView :content="msg.reasoningContent" class="thinking-markdown" />
-                      </div>
-                      
-                    </div>
+              <div v-else class="conversation-turn mb-4">
+                <!-- 用户消息保留头像并靠右显示 -->
+                <div
+                  v-if="entry.turn.userContent"
+                  class="user-message-row d-flex ga-3 mb-3 flex-row-reverse"
+                >
+                  <div class="message-avatar flex-shrink-0">
+                    <UserAvatar :size="32" :uid="uid" />
                   </div>
-                  <MarkdownView
-                    v-if="msg.content"
-                    :content="msg.content"
-                    class="ai-markdown"
-                  />
-                </template>
-                <template v-else-if="msg.role == 'user'">
-                  {{ msg.content }}
-                </template>
+                  <div class="user-message-bubble bg-primary text-on-primary rounded-lg rounded-br-0 px-4">
+                    {{ entry.turn.userContent }}
+                  </div>
+                </div>
+
+                <!-- AI 助手不再使用消息头像，思考与工具调用收在轮次内的处理块中 -->
+                <AiAssistantTurn :turn="entry.turn" :now="clockNow" />
               </div>
-            </div>
+            </template>
 
             <!-- 待审批权限卡片 -->
             <div v-if="pendingPermissions.length > 0" class="px-2 pb-2">
@@ -362,13 +252,24 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted, watch, Teleport, reactive, nextTick } from 'vue'
-import type { ChatMessage, ToolMessage, ProviderWithModelsVo, AiConversation, ConversationHistoryVo, PermissionRequest } from '../model'
+import { ref, computed, onMounted, onUnmounted, watch, Teleport, nextTick } from 'vue'
+import type { ChatTurn, ConversationEntry, ProviderWithModelsVo, AiConversation, ConversationHistoryVo, PermissionRequest } from '../model'
 // FloatingAction（全局悬浮操作项容器）、FLOATING_ACTION_ORDER（排序权重）、APP_OVERLAY_ROOT_ID（常驻覆盖层容器 id）均来自白名单路径 sfc-common/components
-import { MarkdownView, UserAvatar, FloatingAction, FLOATING_ACTION_ORDER, APP_OVERLAY_ROOT_ID } from 'sfc-common/components'
+import { UserAvatar, FloatingAction, FLOATING_ACTION_ORDER, APP_OVERLAY_ROOT_ID } from 'sfc-common/components'
 import ConversationList from './ConversationList.vue'
+import AiAssistantTurn from './AiAssistantTurn.vue'
 import { aiChatService, AiChatSession } from '../core/AiChatService'
 import { askUserTool, getCurrentUserBrowserUrl, getCurrentUserPath, gotoDiskPath, openLinkForUser, refreshFileList, requireUserUpload } from '../core/CommonTools'
+import {
+  appendToolCallStart,
+  applyDonePayload,
+  applyTextPayload,
+  applyToolCallEnd,
+  buildConversationFromHistory,
+  createChatTurn,
+  createSystemNotice,
+  finishTurnLocally
+} from '../core/ChatTurnModel'
 import { QueryApi, ConversationApi } from '../api'
 import SfcUtils from 'sfc-common/utils/SfcUtils'
 import { useAutoScroll } from '../composables/useAutoScroll'
@@ -378,13 +279,21 @@ const DRAWER_WIDTH = 480
 
 const drawerOpen = ref(false)
 const inputText = ref('')
-const messages = ref<ChatMessage[]>([])
+/** 按用户发送轮次分组后的对话内容，系统提示保持原有先后顺序。 */
+const entries = ref<ConversationEntry[]>([])
 const providersWithModels = ref<ProviderWithModelsVo[]>([])
 const selectedModelId = ref<number | null>(null)
 const conversationTitle = ref('AI 助手')
 const isWaitingForResponse = ref(false)
-const expandedThinking = ref(reactive({} as Record<number, boolean>))
-const expandedArgs = ref(reactive({} as Record<number, boolean>))
+
+/** 当前时间戳，仅在存在运行中轮次时按秒刷新，用于摘要中的实时耗时。 */
+const clockNow = ref(Date.now())
+/** 共享计时器句柄。 */
+let clockTimer: ReturnType<typeof setInterval> | null = null
+/** 当前正在接收服务端事件的轮次 ID；用于把同一轮次的增量、工具和终态关联起来。 */
+let activeTurnId: string | null = null
+/** WebSocket 连接代次；断开后让旧连接的回调立即失效。 */
+let connectionGeneration = 0
 
 /** 当前视图模式：list（对话列表） | chat（聊天界面） */
 const viewMode = ref<'list' | 'chat'>('list')
@@ -409,34 +318,71 @@ const authModeOptions = [
   { label: '完全授权', value: 'FULL' }
 ]
 
-function toggleThinking(index: number) {
-  expandedThinking.value[index] = !expandedThinking.value[index]
-}
-
-function toggleArgs(index: number) {
-  expandedArgs.value[index] = !expandedArgs.value[index]
+/**
+ * 查找当前仍在接收事件的轮次；返回响应式代理以便后续增量能触发界面更新。
+ *
+ * @returns 当前轮次；没有活动轮次时返回 null
+ */
+function getActiveTurn(): ChatTurn | null {
+  if (!activeTurnId) {
+    return null
+  }
+  return findTurnById(activeTurnId)
 }
 
 /**
- * 格式化调用耗时（毫秒）为可读字符串。
+ * 按 ID 查找当前对话中的轮次。
  *
- * - `< 60s` → `14.5s`（保留一位小数）
- * - `>= 60s` 且 `< 1h` → `32m12s`（分钟+整数秒）
- * - `>= 1h` → `1h6m`（小时+分钟）
+ * @param id 轮次 ID
+ * @returns 响应式轮次对象；已随会话切换移除时返回 null
  */
-function formatElapsedTime(ms: number): string {
-  const totalSec = ms / 1000
-  if (totalSec < 60) {
-    return `${parseFloat(totalSec.toFixed(1))}s`
+function findTurnById(id: string): ChatTurn | null {
+  for (const entry of entries.value) {
+    if (entry.type === 'turn' && entry.turn.id === id) {
+      return entry.turn
+    }
   }
-  const hours = Math.floor(totalSec / 3600)
-  const mins = Math.floor((totalSec % 3600) / 60)
-  const secs = Math.floor(totalSec % 60)
-  if (hours > 0) {
-    return `${hours}h${mins}m`
-  }
-  return `${mins}m${secs}s`
+  return null
 }
+
+/**
+ * 将轮次加入对话列表，并设为当前接收事件的目标。
+ *
+ * @param turn 新创建的轮次
+ */
+function addTurn(turn: ChatTurn): void {
+  entries.value.push({ type: 'turn', turn })
+  activeTurnId = turn.id
+}
+
+/** 当前对话中是否存在仍在运行的轮次，决定是否需要启动实时计时器。 */
+const hasRunningTurn = computed(() => entries.value.some(
+  entry => entry.type === 'turn' && entry.turn.status === 'running'
+))
+
+/**
+ * 停止共享计时器。
+ */
+function stopClock(): void {
+  if (clockTimer != null) {
+    clearInterval(clockTimer)
+    clockTimer = null
+  }
+}
+
+// 只有运行中轮次需要刷新时间；完成、切换会话或卸载后及时释放计时器。
+watch(hasRunningTurn, running => {
+  if (running) {
+    clockNow.value = Date.now()
+    if (clockTimer == null) {
+      clockTimer = setInterval(() => {
+        clockNow.value = Date.now()
+      }, 1000)
+    }
+  } else {
+    stopClock()
+  }
+}, { immediate: true })
 
 const modelOptions = computed(() => {
   const options: { label: string; value: number }[] = []
@@ -490,13 +436,18 @@ async function loadConversations() {
  * 断开当前 WebSocket 连接并重置会话状态。
  */
 function disconnectSession() {
+  // 先让旧连接的回调失效，再主动关闭，避免关闭事件被误判为当前轮次异常中断。
+  connectionGeneration += 1
   isWaitingForResponse.value = false
   pendingPermissions.value = []
   if (chatSession) {
-    chatSession.close()
+    const session = chatSession
     chatSession = null
+    session.close()
   }
+  sessionReadyReject?.(new Error('会话连接已取消'))
   sessionReadyResolve = null
+  sessionReadyReject = null
 }
 
 /**
@@ -513,8 +464,9 @@ async function enterConversation(conv: AiConversation) {
   // 断开当前 WS 连接
   disconnectSession()
 
-  // 清空消息并设置当前对话 ID
-  messages.value = []
+  // 清空消息并设置当前对话 ID；历史加载完成前不保留旧会话的本地轮次。
+  entries.value = []
+  activeTurnId = null
   activeConversationId.value = conv.conversationId
   conversationTitle.value = conv.title || 'AI 助手'
 
@@ -522,27 +474,7 @@ async function enterConversation(conv: AiConversation) {
   try {
     const res = await SfcUtils.request(ConversationApi.getMessages(conv.conversationId))
     const data: ConversationHistoryVo = (res.data as any).data
-    if (data?.messages) {
-      for (const histMsg of data.messages) {
-        if (histMsg.role === 'user' || histMsg.role === 'ai') {
-          messages.value.push({
-            role: histMsg.role,
-            content: histMsg.content || '',
-            ...(histMsg.reasoningContent ? { reasoningContent: histMsg.reasoningContent } : {})
-          })
-        } else if (histMsg.role === 'tool') {
-          messages.value.push({
-            role: 'tool',
-            id: histMsg.id!,
-            name: histMsg.name!,
-            arguments: histMsg.arguments!,
-            result: histMsg.result,
-            errorMessage: histMsg.errorMessage,
-            status: (histMsg.status as ToolMessage['status']) || 'CANCELLED'
-          })
-        }
-      }
-    }
+    entries.value = buildConversationFromHistory(data)
   } catch (e) {
     console.error('加载历史消息失败', e)
     SfcUtils.snackbar('加载历史消息失败')
@@ -561,7 +493,8 @@ async function enterConversation(conv: AiConversation) {
  */
 function startNewSession() {
   disconnectSession()
-  messages.value = []
+  entries.value = []
+  activeTurnId = null
   activeConversationId.value = null
   chatSessionId = ''
   conversationTitle.value = '新会话'
@@ -606,52 +539,69 @@ function scrollThinkingToBottom() {
 }
 
 let chatSession: AiChatSession | null = null
-let chatSessionId: string
+let chatSessionId = ''
 let sessionReadyResolve: (() => void) | null = null
+let sessionReadyReject: ((reason?: unknown) => void) | null = null
 
-async function ensureSession(sessionId?: string) {
+/**
+ * 建立并初始化 WebSocket 会话。
+ *
+ * 每条连接持有自己的捕获变量和代次；断开、切换会话后，旧连接的迟到消息与关闭
+ * 事件都不会影响新会话。工具注册完成后才返回，供调用方发送 CHAT。
+ *
+ * @param sessionId 可选的已有会话 ID
+ * @returns 已就绪的聊天会话
+ */
+async function ensureSession(sessionId?: string): Promise<AiChatSession> {
   if (chatSession) {
     return chatSession
   }
-  chatSession = await aiChatService.connect()
+  const generation = ++connectionGeneration
+  const session = await aiChatService.connect()
 
-  // 创建一个 Promise，工具全部注册完成后 resolve
-  const sessionReady = new Promise<void>(resolve => {
+  // 握手期间用户可能已切换会话或关闭连接，此时新连接应立即释放。
+  if (generation !== connectionGeneration) {
+    session.close()
+    throw new Error('会话连接已取消')
+  }
+  chatSession = session
+
+  /** 当前回调是否仍属于这条有效连接。 */
+  const isCurrent = (): boolean => generation === connectionGeneration && chatSession === session
+
+  // 工具注册成功或失败都通过该 Promise 通知等待中的发送流程。
+  const sessionReady = new Promise<void>((resolve, reject) => {
     sessionReadyResolve = resolve
+    sessionReadyReject = reject
   })
 
-  chatSession.onMessage(async resp => {
-    console.log(resp.type)
+  session.onMessage(async resp => {
+    if (!isCurrent()) {
+      return
+    }
+    const turn = getActiveTurn()
     if (resp.type == 'TEXT') {
-      // 思考内容 或 正文响应
-      const aiMsg = ensureAiMsg()
-      const { content, reasoningContent } = resp.data
-      if (reasoningContent != null) {
-        if (!aiMsg.reasoningContent) {
-          aiMsg.reasoningContent = ''
-        }
-        aiMsg.reasoningContent += reasoningContent
+      // 思考与正文各自累积到当前轮次末尾的处理项，不再混在一条扁平消息中。
+      if (turn) {
+        applyTextPayload(turn, resp.data)
       }
-      if (content != null) {
-        aiMsg.content += content
-      }
-      // DOM 更新后，跟随外层滚动，同时将思维链区域滚到底部
+      // DOM 更新后，跟随外层滚动，同时将已展开的思考区域滚到底部。
       await nextTick()
+      if (!isCurrent()) return
       autoScrollIfNearBottom()
       scrollThinkingToBottom()
     } else if (resp.type == 'TOOL_CALL_START') {
-      // 通知开始调用工具（内建工具 或 动态注册工具均由服务层合成此事件）
-      const payload = resp.data
-      messages.value.push({ role: 'tool', id: payload.id, name: payload.name, arguments: payload.arguments, status: 'pending' })
+      // 工具开始事件只追加到当前轮次；连续的多次调用由展示层计算为折叠组。
+      if (turn) {
+        appendToolCallStart(turn, resp.data)
+      }
+      await nextTick()
+      if (!isCurrent()) return
+      autoScrollIfNearBottom()
     } else if (resp.type == 'TOOL_CALL_END') {
-      // 通知工具调用完成（含 status 区分成功/失败/中断）
-      const payload = resp.data
-      const idx = messages.value.findIndex(m => m.role === 'tool' && m.id === payload.id)
-      if (idx >= 0) {
-        const msg = messages.value[idx] as ToolMessage
-        msg.result = payload.result
-        msg.errorMessage = payload.errorMessage
-        msg.status = payload.status
+      // 工具结束只更新本轮内的同 ID 调用，保留成功、失败和中止状态。
+      if (turn) {
+        applyToolCallEnd(turn, resp.data)
       }
     } else if (resp.type == 'PERMISSION_REQUEST') {
       // 收到权限审批请求
@@ -662,87 +612,97 @@ async function ensureSession(sessionId?: string) {
         arguments: resp.data.arguments
       })
     } else if (resp.type == 'ERROR') {
-      // 出错
+      // 错误立即结束当前轮次，避免摘要一直停留在“处理中”；后续 DONE 仍可补齐服务端信息。
+      if (turn) {
+        finishTurnLocally(turn, 'failed', Date.now(), resp.data.message)
+      }
       isWaitingForResponse.value = false
       SfcUtils.snackbar(resp.data.message)
     } else if (resp.type == 'DONE') {
-      // LLM 完成响应
+      // 结束信息写入轮次本身，不再在消息列表末尾追加一行页脚。
+      if (turn) {
+        applyDonePayload(turn, resp.data)
+      }
       isWaitingForResponse.value = false
-      const { modelId, time, reason } = resp.data
-      if (modelId != null && time != null) {
-        messages.value.push({ role: 'done', modelId, time, reason })
+      await nextTick()
+      if (isCurrent()) {
+        autoScrollIfNearBottom()
       }
     } else if (resp.type == 'SESSION_ACK') {
-      // 会话建立确认
+      // 会话建立确认后注册通用工具，让 LLM 可通过前端工具与用户交互。
       chatSessionId = resp.data.sessionId
-      // 会话建立后注册通用工具，让 LLM 可通过前端工具与用户交互
-      await chatSession?.registerTool(askUserTool)
-      await chatSession?.registerTool(requireUserUpload)
-      await chatSession?.registerTool(openLinkForUser)
-      await chatSession?.registerTool(getCurrentUserPath)
-      await chatSession?.registerTool(getCurrentUserBrowserUrl)
-      await chatSession?.registerTool(gotoDiskPath)
-      await chatSession?.registerTool(refreshFileList)
-      // 所有工具注册完成，通知 ensureSession 继续
+      try {
+        await session.registerTool(askUserTool)
+        await session.registerTool(requireUserUpload)
+        await session.registerTool(openLinkForUser)
+        await session.registerTool(getCurrentUserPath)
+        await session.registerTool(getCurrentUserBrowserUrl)
+        await session.registerTool(gotoDiskPath)
+        await session.registerTool(refreshFileList)
+      } catch (e) {
+        if (isCurrent()) {
+          sessionReadyReject?.(e)
+          chatSession = null
+          session.close()
+        }
+        return
+      }
+      if (!isCurrent()) {
+        return
+      }
+      // 所有工具注册完成，通知 ensureSession 继续。
       sessionReadyResolve?.()
-      // 若用户选择了完全授权模式，连接建立后立即切换
+      // 若用户选择了完全授权模式，连接建立后立即切换。
       if (authMode.value === 'FULL') {
-        chatSession?.send({ type: 'SWITCH_MODE', data: { mode: 'FULL' } })
+        session.send({ type: 'SWITCH_MODE', data: { mode: 'FULL' } })
       }
     } else if (resp.type == 'TITLE_UPDATE') {
-      // 收到标题更新消息，匹配当前会话则更新显示的标题
+      // 收到标题更新消息，匹配当前会话则更新显示的标题。
       if (resp.data.conversationId === chatSessionId) {
         conversationTitle.value = resp.data.title
       }
     } else if (resp.type == 'MODE_SWITCHED') {
-      // 收到授权模式切换确认：将本地授权模式与服务端同步，并在对话框中展示切换提示
-      // data.content 形如 "授权模式已切换为: 完全授权" / "授权模式已切换为: 普通授权"
+      // 收到授权模式切换确认：将本地授权模式与服务端同步，并在对话框中展示切换提示。
       const content = resp.data.content
       if (content == null) return
       isSyncingAuthMode = true
       authMode.value = content.includes('完全授权') ? 'FULL' : 'NORMAL'
       isSyncingAuthMode = false
-      // 以系统消息形式在对话消息列表中体现授权模式切换
-      messages.value.push({ role: 'system', content })
+      entries.value.push(createSystemNotice(content))
       nextTick(scrollToBottom)
     }
   })
-  chatSession.onClose(() => {
-    // 先置空会话，避免下方 authMode 重置触发 watcher 向已关闭的连接发送 SWITCH_MODE
+  session.onClose(() => {
+    if (!isCurrent()) {
+      return
+    }
+    // 先置空会话，避免下方 authMode 重置触发 watcher 向已关闭的连接发送 SWITCH_MODE。
     chatSession = null
+    const wasWaiting = isWaitingForResponse.value
+    const currentTurn = getActiveTurn()
+    const interrupted = currentTurn
+      ? finishTurnLocally(currentTurn, 'interrupted', Date.now())
+      : false
     isWaitingForResponse.value = false
     pendingPermissions.value = []
     authMode.value = 'NORMAL'
-    const lastMsg = messages.value[messages.value.length - 1]
-    console.log(lastMsg)
-    
-    if (!lastMsg || lastMsg.role !== 'done') {
+    sessionReadyReject?.(new Error('WebSocket 连接已关闭'))
+    if (interrupted || wasWaiting) {
       SfcUtils.alert('AI 聊天连接已断开')
     }
   })
 
-  // 发送 START_SESSION 开启会话，若提供了 sessionId 则恢复已有会话
-  chatSession.start(sessionId)
+  // 发送 START_SESSION 开启会话，若提供了 sessionId 则恢复已有会话。
+  session.start(sessionId)
 
-  // 等待工具注册完成后再返回，确保后续 CHAT 消息发送时工具已就绪
+  // 等待工具注册完成后再返回，确保后续 CHAT 消息发送时工具已就绪。
   await sessionReady
-  return chatSession
-}
-
-function ensureAiMsg() {
-  const lastMsg = messages.value[messages.value.length - 1]
-  if (lastMsg && lastMsg.role === 'ai') {
-    return lastMsg
+  sessionReadyResolve = null
+  sessionReadyReject = null
+  if (!isCurrent()) {
+    throw new Error('会话连接已取消')
   }
-  // 最后一条是用户消息或没有消息，创建一条新的空 AI 消息用于流式追加
-  const aiMsg: ChatMessage = { role: 'ai', content: '' }
-  messages.value.push(aiMsg)
-  // 新消息默认展开 Thinking
-  if (!expandedThinking.value) {
-    expandedThinking.value = reactive({})
-  }
-  expandedThinking.value[messages.value.length - 1] = true
-  return aiMsg
+  return session
 }
 
 /**
@@ -788,6 +748,8 @@ watch(authMode, (mode) => {
 })
 
 onUnmounted(() => {
+  // 组件卸载后不再需要摘要计时。
+  stopClock()
   // 组件卸载时清理所有 main 上的右侧留白，避免 padding 残留影响其他页面
   document.querySelectorAll('main').forEach((el) => {
     el.style.removeProperty('padding-right')
@@ -815,31 +777,47 @@ async function sendMessage() {
 
   inputText.value = ''
 
-  messages.value.push({ role: 'user', content: text })
-
-  // 传入当前对话 ID（如有），让 WS 恢复已有会话
-  const s = await ensureSession(activeConversationId.value ?? undefined)
-  s.send({
-    type: 'CHAT',
-    data: {
-      content: text,
-      modelId: selectedModelId.value!
-    }
-  })
+  // 发送即创建处理轮次：用户正文、后续思考/工具和终态都会归入这一轮。
+  const turn = createChatTurn(text, Date.now())
+  addTurn(turn)
   isWaitingForResponse.value = true
-  // 产生一条空AI回复以便在对话框中显示出来，让用户认为AI在等待
-  ensureAiMsg()
-
-  // 等待 DOM 更新后滚动到底部
   nextTick(scrollToBottom)
+
+  try {
+    // 传入当前对话 ID（如有），让 WS 恢复已有会话。
+    const s = await ensureSession(activeConversationId.value ?? undefined)
+    // 建立连接期间用户可能已经停止，此时不再向服务端提交本轮消息。
+    if (findTurnById(turn.id)?.status !== 'running') {
+      return
+    }
+    s.send({
+      type: 'CHAT',
+      data: {
+        content: text,
+        modelId: selectedModelId.value!
+      }
+    })
+  } catch (e) {
+    console.error('发送 AI 消息失败', e)
+    const failedTurn = findTurnById(turn.id)
+    if (failedTurn) {
+      finishTurnLocally(failedTurn, 'failed', Date.now(), '消息发送失败')
+      isWaitingForResponse.value = false
+      SfcUtils.snackbar(e instanceof Error ? e.message : '发送消息失败')
+    }
+  }
 }
 
 /**
  * 停止当前 AI 响应：发送 STOP 消息并重置等待状态。
  */
 function stopResponse() {
-  chatSession?.stop()
+  const turn = getActiveTurn()
+  if (turn) {
+    finishTurnLocally(turn, 'stopped', Date.now())
+  }
   isWaitingForResponse.value = false
+  chatSession?.stop()
 }
 
 /**
@@ -885,89 +863,13 @@ export default defineComponent({
   align-items: flex-start;
 }
 
-.message-bubble {
+.user-message-bubble {
   max-width: 75%;
   font-size: 14px;
   line-height: 1.6;
   word-break: break-word;
-  border: 1px solid rgba(0, 0, 0, 0.08);
-}
-
-.message-bubble + .message-bubble {
-  margin-bottom: 12px;
-}
-
-.ai-markdown :deep(.markdown) {
-  padding: 4px 0;
-  font-size: 14px;
-}
-
-.ai-markdown :deep(.markdown > *) {
-  margin: 4px 0;
-}
-
-.ai-markdown :deep(.markdown-code) {
-  margin: 4px 0;
-}
-
-.thinking-bubble {
-  font-size: 14px;
-  line-height: 1.6;
-  word-break: break-word;
-  color: rgb(var(--v-theme-on-surface));
-  background-color: rgba(var(--v-theme-secondary), 0.15);
-  border-left: 3px solid rgba(var(--v-theme-primary), 0.2);
-}
-
-.thinking-toggle {
-  cursor: pointer;
-  user-select: none;
-  transition: background-color 0.15s ease;
-}
-
-.thinking-toggle:hover {
-  background-color: rgba(0, 0, 0, 0.02);
-}
-
-.thinking-markdown :deep(.markdown) {
-  font-size: 13px;
-  max-height: 120px;
-  overflow: auto;
-}
-
-.thinking-markdown :deep(.markdown > *) {
-  margin: 4px 0;
-}
-
-.thinking-markdown :deep(.markdown-code) {
-  margin: 4px 0;
-}
-
-.toggle-args {
-  cursor: pointer;
-  user-select: none;
-  border-radius: 4px;
-  transition: background-color 0.15s ease;
-}
-
-.toggle-args:hover {
-  background-color: rgba(0, 0, 0, 0.02);
-}
-
-.args-preview {
-  max-width: 200px;
-  display: inline-block;
-  vertical-align: bottom;
-}
-
-.tool-args-pre {
-  background-color: rgba(var(--v-theme-on-surface), 0.04);
-  border-radius: 4px;
   white-space: pre-wrap;
-  word-break: break-all;
-  max-height: 160px;
-  overflow: auto;
-  font-size: 10px;
+  border: 1px solid rgba(var(--v-theme-on-surface), 0.1);
 }
 
 /* ────────── 系统提示消息（如授权模式切换确认） ────────── */
