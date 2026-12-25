@@ -163,6 +163,8 @@ export interface LlmProvider {
 export interface ProviderVo {
   /** 主键 ID */
   id: number
+  /** 所属用户 ID（0 表示公共提供商） */
+  uid?: number
   /** 提供商名称 */
   name: string
   /** 适配器标识 */

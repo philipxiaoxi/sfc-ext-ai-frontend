@@ -420,15 +420,34 @@ watch(hasRunningTurn, running => {
   }
 }, { immediate: true })
 
-const modelOptions = computed(() => {
-  const options: { label: string; value: number }[] = []
+/** 下拉框模型选项（支持分组标题与可选模型项） */
+type ModelSelectItem =
+  | { type: 'subheader'; label: string }
+  | { label: string; value: number }
+
+const modelOptions = computed<ModelSelectItem[]>(() => {
+  const publicItems: { label: string; value: number }[] = []
+  const personalItems: { label: string; value: number }[] = []
+
+  // 按公共（uid=0）和个人拆分模型，兼容后端可能将 Long 序列化为字符串的情况
   for (const pm of providersWithModels.value) {
+    const isPublic = pm.provider.uid != null && Number(pm.provider.uid) === 0
+    const target = isPublic ? publicItems : personalItems
     for (const model of pm.models) {
-      options.push({
+      target.push({
         label: `${pm.provider.name} / ${model.modelId}`,
         value: model.id!
       })
     }
+  }
+
+  // 公共分组在前，个人分组在后
+  const options: ModelSelectItem[] = []
+  if (publicItems.length > 0) {
+    options.push({ type: 'subheader', label: '公共' }, ...publicItems)
+  }
+  if (personalItems.length > 0) {
+    options.push({ type: 'subheader', label: '个人' }, ...personalItems)
   }
   return options
 })
@@ -458,9 +477,11 @@ async function loadModels() {
   try {
     const data = (await SfcUtils.request(QueryApi.getProvidersWithModels())).data.data
     providersWithModels.value = data
-    if (data.length > 0 && data[0].models.length > 0) {
-      selectedModelId.value = data[0].models[0].id!
-    }
+    // 默认选中分组后的第一个实际模型（优先公共模型，跳过分组标题项）
+    const firstModel = modelOptions.value.find(
+      (item): item is { label: string; value: number } => 'value' in item
+    )
+    selectedModelId.value = firstModel ? firstModel.value : null
   } catch (e) {
     console.error('加载模型列表失败', e)
   }

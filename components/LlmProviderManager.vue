@@ -89,17 +89,26 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import type { AdapterInfo, LlmProvider } from '../model'
 import { AdapterApi, ProviderApi } from '../api'
 import LlmProviderFormVue from './LlmProviderForm.vue'
 
 const props = defineProps({
-  /** 用户 ID */
+  /** 用户 ID（0 表示管理后台的公共提供商配置） */
   uid: {
     type: [Number, String],
     default: undefined
   }
+})
+
+/** 归一化后的数值型用户 ID，兼容字符串 "0" 和数字 0 */
+const normalizedUid = computed<number | undefined>(() => {
+  if (props.uid == null || props.uid === '') {
+    return undefined
+  }
+  const num = Number(props.uid)
+  return Number.isNaN(num) ? undefined : num
 })
 
 const loading = ref(false)
@@ -134,7 +143,7 @@ async function loadAdapters() {
 async function loadProviders() {
   loading.value = true
   try {
-    const res = await ProviderApi.getList()
+    const res = await ProviderApi.getList(normalizedUid.value)
     providers.value = (res as any).data || []
   } catch (err: any) {
     window.SfcUtils.snackbar(err.msg || '加载提供商列表失败')
@@ -152,7 +161,7 @@ function openProviderForm(provider: LlmProvider | null) {
     title: provider ? '编辑提供商' : '新增提供商',
     props: {
       initValue: provider,
-      uid: props.uid
+      uid: normalizedUid.value
     },
     async onConfirm() {
       const form = dialog.getInstAsForm()

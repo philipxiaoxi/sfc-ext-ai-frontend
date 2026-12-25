@@ -27,12 +27,14 @@ const providerPrefix = '/service/sfc-ai-service/ai/provider'
 /** LLM 提供商相关 API */
 export namespace ProviderApi {
   /**
-   * 获取当前用户的 LLM 提供商列表
+   * 获取指定用户的 LLM 提供商列表，未传时默认获取当前登录用户的提供商列表
+   * @param uid 可选，目标用户 ID（0 表示公共提供商，仅管理员可传）
    */
-  export function getList(): Promise<any> {
+  export function getList(uid?: number): Promise<any> {
     return window.SfcUtils.request({
       url: `${providerPrefix}/list`,
-      method: 'get'
+      method: 'get',
+      params: uid != null ? { uid } : {}
     }).then(res => res.data)
   }
 
@@ -82,14 +84,22 @@ const modelPrefix = '/service/sfc-ai-service/ai/model'
 /** LLM 模型相关 API */
 export namespace ModelApi {
   /**
-   * 获取模型列表，可按提供商 ID 过滤
+   * 获取模型列表，可按提供商 ID 或用户 ID 过滤
    * @param providerId 可选，提供商 ID
+   * @param uid 可选，目标用户 ID（0 表示公共模型，仅管理员可传）
    */
-  export function getList(providerId?: number): Promise<any> {
+  export function getList(providerId?: number, uid?: number): Promise<any> {
+    const params: Record<string, number> = {}
+    if (providerId != null) {
+      params.providerId = providerId
+    }
+    if (uid != null) {
+      params.uid = uid
+    }
     return window.SfcUtils.request({
       url: `${modelPrefix}/list`,
       method: 'get',
-      params: providerId != null ? { providerId } : {}
+      params
     }).then(res => res.data)
   }
 
