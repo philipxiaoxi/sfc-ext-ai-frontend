@@ -12,7 +12,8 @@ import type {
   McpToggleParam,
   ProviderWithModelsVo,
   SensitiveToolCallQueryParam,
-  SensitiveToolCallRecord
+  SensitiveToolCallRecord,
+  ToolCallDetailVo
 } from './model'
 
 // ────────────────────────── LLM 适配器 API ──────────────────────────
@@ -193,6 +194,19 @@ export namespace ConversationApi {
       url: `${conversationPrefix}/messages`,
       method: 'get',
       params: { conversationId }
+    }
+  }
+
+  /**
+   * 按会话 ID 与工具调用 ID 查询单次工具调用的完整详情（输入参数与执行结果）
+   * @param conversationId 会话 ID（对应 WebSocket 协议的 sessionId）
+   * @param toolCallId 工具调用 ID
+   */
+  export function getToolDetail(conversationId: string, toolCallId: string): CommonRequest<ToolCallDetailVo> {
+    return {
+      url: `${conversationPrefix}/toolDetail`,
+      method: 'get',
+      params: { conversationId, toolCallId }
     }
   }
 }

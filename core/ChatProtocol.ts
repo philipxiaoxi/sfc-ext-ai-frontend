@@ -134,8 +134,14 @@ export interface ToolCallStartPayload {
   /** 工具名称 */
   name: string
 
-  /** 工具参数（JSON 格式字符串） */
+  /** 工具参数（JSON 格式字符串，未超出单条消息大小上限时有值） */
   arguments: string
+
+  /**
+   * 工具输入参数是否因体积过大而未通过 WebSocket 下发。
+   * 为 true 时 {@link arguments} 为空，需按会话 ID 与工具调用 ID 调用详情接口获取完整内容。
+   */
+  argumentsTooLarge?: boolean
 }
 
 /** TOOL_CALL_END 消息 payload */
@@ -146,8 +152,14 @@ export interface ToolCallEndPayload {
   /** 工具名称 */
   name: string
 
-  /** 工具执行结果 */
+  /** 工具执行结果（未超出单条消息大小上限时有值） */
   result: string
+
+  /**
+   * 工具执行结果是否因体积过大而未通过 WebSocket 下发。
+   * 为 true 时 {@link result} 为空，需按会话 ID 与工具调用 ID 调用查询接口获取完整结果。
+   */
+  resultTooLarge?: boolean
 
   /**
    * 工具调用执行状态。

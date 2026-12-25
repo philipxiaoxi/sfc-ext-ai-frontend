@@ -94,7 +94,11 @@
                 </div>
 
                 <!-- AI 助手不再使用消息头像，思考与工具调用收在轮次内的处理块中 -->
-                <AiAssistantTurn :turn="entry.turn" :now="clockNow" />
+                <AiAssistantTurn
+                  :turn="entry.turn"
+                  :now="clockNow"
+                  :conversation-id="activeConversationId"
+                />
               </div>
             </template>
 
@@ -782,6 +786,10 @@ async function ensureSession(sessionId?: string): Promise<AiChatSession> {
     } else if (resp.type == 'SESSION_ACK') {
       // 会话建立确认后注册通用工具，让 LLM 可通过前端工具与用户交互。
       chatSessionId = resp.data.sessionId
+      if (!activeConversationId.value) {
+        // 新建会话确认后同步当前会话 ID，供工具调用大结果按需查询使用
+        activeConversationId.value = resp.data.sessionId
+      }
       try {
         await session.registerTool(askUserTool)
         await session.registerTool(requireUserUpload)

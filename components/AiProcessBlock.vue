@@ -36,7 +36,11 @@
         </div>
 
         <div v-else class="process-section">
-          <AiToolCall v-if="entry.tools.length === 1" :tool="entry.tools[0]" />
+          <AiToolCall
+            v-if="entry.tools.length === 1"
+            :tool="entry.tools[0]"
+            :conversation-id="conversationId"
+          />
           <template v-else>
             <button
               type="button"
@@ -52,7 +56,12 @@
               <span class="font-weight-medium">调用工具 {{ entry.tools.length }} 次</span>
             </button>
             <div v-if="openToolGroups.has(entry.key)" class="tool-group-list">
-              <AiToolCall v-for="tool in entry.tools" :key="tool.id" :tool="tool" />
+              <AiToolCall
+                v-for="tool in entry.tools"
+                :key="tool.id"
+                :tool="tool"
+                :conversation-id="conversationId"
+              />
             </div>
           </template>
         </div>
@@ -85,6 +94,8 @@ interface Props {
   durationMs?: number
   /** 当前组是否仍在运行计时 */
   running?: boolean
+  /** 当前会话 ID，用于透传给工具调用组件按需查询大结果 */
+  conversationId?: string | null
 }
 
 const props = defineProps<Props>()

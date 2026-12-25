@@ -6,6 +6,7 @@
         :items="segment.items"
         :duration-ms="segment.durationMs"
         :running="segment.running"
+        :conversation-id="conversationId"
       />
       <div v-else class="assistant-answer message-bubble px-4">
         <MarkdownView :content="segment.item.content" class="ai-markdown" />
@@ -51,6 +52,8 @@ interface Props {
   turn: ChatTurn
   /** 父级每秒更新的当前时间戳，用于运行中耗时 */
   now: number
+  /** 当前会话 ID，用于透传给工具调用组件按需查询大结果 */
+  conversationId?: string | null
 }
 
 const props = defineProps<Props>()

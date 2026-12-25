@@ -51,10 +51,14 @@ export interface ToolProcessItem {
   id: string
   /** 工具名称 */
   name: string
-  /** 工具入参，JSON 字符串 */
+  /** 工具入参，JSON 字符串，参数过大被省略时可能为空 */
   arguments: string
-  /** 工具执行结果，开始事件到达时不存在 */
+  /** 工具输入参数是否因体积过大而未通过 WebSocket 下发，需点击按需查询 */
+  argumentsTooLarge?: boolean
+  /** 工具执行结果，开始事件到达或结果过大被省略时不存在 */
   result?: string
+  /** 工具执行结果是否因体积过大而未通过 WebSocket 下发，需点击按需查询 */
+  resultTooLarge?: boolean
   /** 工具失败或中止时的错误信息 */
   errorMessage?: string
   /** 当前执行状态 */
@@ -201,6 +205,18 @@ export interface ConversationHistoryVo {
   messages: HistoryMessageVo[]
   /** 当前会话累计 Token 用量及最近一次上下文占用快照；无统计记录时不存在 */
   usage?: UsageUpdatePayload | null
+}
+
+/** 单次工具调用的完整详情（对应后端 ToolCallDetailVo） */
+export interface ToolCallDetailVo {
+  /** 工具调用 ID */
+  toolCallId: string
+  /** 工具名称 */
+  toolName?: string
+  /** 工具输入参数（JSON 格式字符串） */
+  arguments?: string | null
+  /** 工具执行结果（JSON 序列化字符串） */
+  result?: string | null
 }
 
 /** 历史消息 VO（对应后端 HistoryMessageVo，含新增的历史结束记录） */

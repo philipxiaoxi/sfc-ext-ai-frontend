@@ -121,6 +121,7 @@ export function appendToolCallStart(turn: ChatTurn, payload: ToolCallStartPayloa
     id: payload.id,
     name: payload.name,
     arguments: payload.arguments,
+    argumentsTooLarge: payload.argumentsTooLarge,
     status: 'pending',
     createdAt: now
   })
@@ -139,6 +140,7 @@ export function applyToolCallEnd(turn: ChatTurn, payload: ToolCallEndPayload): b
     const item = turn.items[index]
     if (item.kind === 'tool' && item.id === payload.id) {
       item.result = payload.result
+      item.resultTooLarge = payload.resultTooLarge
       item.errorMessage = payload.errorMessage
       item.status = payload.status
       return true
