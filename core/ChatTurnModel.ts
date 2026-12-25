@@ -1,4 +1,5 @@
 import type {
+  AiTokenUsage,
   ChatTurn,
   ChatTurnItem,
   ChatTurnStatus,
@@ -12,7 +13,8 @@ import type {
   DonePayload,
   TextPayload,
   ToolCallEndPayload,
-  ToolCallStartPayload
+  ToolCallStartPayload,
+  UsageUpdatePayload
 } from './ChatProtocol'
 
 /** 模块内单调递增的序号，用于在页面中使用稳定的临时 ID。 */
@@ -421,4 +423,110 @@ export function formatElapsedTime(ms: number): string {
     return `${hours}h${mins}m`
   }
   return `${mins}m${secs}s`
+}
+
+/**
+ * 将后端可能返回的数字或字符串安全转换为非负整数。
+ *
+ * @param value 原始字段值
+ * @returns 非负整数；缺失或非法时返回 0
+ */
+function parseNonNegativeToken(value?: number | string | null): number {
+  if (value == null) {
+    return 0
+  }
+  const num = Number(value)
+  if (!Number.isFinite(num) || num <= 0) {
+    return 0
+  }
+  return Math.floor(num)
+}
+
+/**
+ * 将协议或历史接口中的原始 Token 用量载荷归一化为前端使用的 {@link AiTokenUsage}。
+ *
+ * @param raw 原始用量载荷
+ * @returns 归一化后的有效用量；全部字段为 0 或载荷缺失时返回 null
+ */
+export function normalizeTokenUsage(raw?: UsageUpdatePayload | null): AiTokenUsage | null {
+  if (!raw) {
+    return null
+  }
+  const inputTokens = parseNonNegativeToken(raw.inputTokens)
+  const cachedInputTokens = Math.min(inputTokens, parseNonNegativeToken(raw.cachedInputTokens))
+  const outputTokens = parseNonNegativeToken(raw.outputTokens)
+  const contextTokens = parseNonNegativeToken(raw.contextTokens)
+  if (inputTokens === 0 && cachedInputTokens === 0 && outputTokens === 0 && contextTokens === 0) {
+    return null
+  }
+  return {
+    inputTokens,
+    cachedInputTokens,
+    outputTokens,
+    contextTokens
+  }
+}
+
+/**
+ * 合并两份 Token 用量：输入、缓存输入与输出累加，上下文占用优先取较新一份中的有效值。
+ *
+ * @param base 已累计的基础用量
+ * @param next 新增的一轮或一次用量快照
+ * @returns 合并后的用量；两者均为空时返回 null
+ */
+export function mergeTokenUsage(
+  base: AiTokenUsage | null,
+  next: AiTokenUsage | null
+): AiTokenUsage | null {
+  if (!base && !next) {
+    return null
+  }
+  if (!base) {
+    return { ...next! }
+  }
+  if (!next) {
+    return { ...base }
+  }
+  const inputTokens = base.inputTokens + next.inputTokens
+  const cachedInputTokens = Math.min(inputTokens, base.cachedInputTokens + next.cachedInputTokens)
+  const outputTokens = base.outputTokens + next.outputTokens
+  const contextTokens = next.contextTokens > 0 ? next.contextTokens : base.contextTokens
+  return {
+    inputTokens,
+    cachedInputTokens,
+    outputTokens,
+    contextTokens
+  }
+}
+
+/**
+ * 将 token 数量格式化为适合底部状态栏显示的紧凑文本（如 `856`、`12.4k`、`1.23M`）。
+ *
+ * @param count token 数量
+ * @returns 紧凑格式字符串
+ */
+export function formatCompactTokenCount(count: number): string {
+  const safe = Math.max(0, Math.floor(count))
+  if (safe < 1000) {
+    return String(safe)
+  }
+  if (safe < 1_000_000) {
+    return `${parseFloat((safe / 1000).toFixed(1))}k`
+  }
+  return `${parseFloat((safe / 1_000_000).toFixed(2))}M`
+}
+
+/**
+ * 将比例（0~1+）格式化为百分比字符串（自动去掉多余小数尾零）。
+ *
+ * @param ratio 比例值（如 0.68 表示 68%）
+ * @param fractionDigits 最多保留的小数位数，默认 1
+ * @returns 百分比文本（如 `68%`、`14.2%`）
+ */
+export function formatPercent(ratio: number, fractionDigits = 1): string {
+  if (!Number.isFinite(ratio) || ratio <= 0) {
+    return '0%'
+  }
+  const percent = ratio * 100
+  return `${parseFloat(percent.toFixed(fractionDigits))}%`
 }

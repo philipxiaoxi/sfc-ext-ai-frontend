@@ -1,4 +1,17 @@
 import type { IdType } from 'sfc-common/model'
+import type { UsageUpdatePayload } from './core/ChatProtocol'
+
+/** 归一化后的 Token 用量统计（前端展示与计算使用） */
+export interface AiTokenUsage {
+  /** 输入 token 总数（包含缓存命中部分） */
+  inputTokens: number
+  /** 缓存命中的输入 token 数（不大于 inputTokens） */
+  cachedInputTokens: number
+  /** 输出 token 数 */
+  outputTokens: number
+  /** 最近一次 LLM 调用后的上下文占用 token 数（promptTokens + completionTokens） */
+  contextTokens: number
+}
 
 /** 一轮 AI 处理的生命周期状态。 */
 export type ChatTurnStatus = 'running' | 'completed' | 'stopped' | 'failed' | 'interrupted' | 'unknown'
@@ -184,6 +197,8 @@ export interface ConversationHistoryVo {
   title: string
   /** 历史消息列表（按发生顺序排列） */
   messages: HistoryMessageVo[]
+  /** 当前会话累计 Token 用量及最近一次上下文占用快照；无统计记录时不存在 */
+  usage?: UsageUpdatePayload | null
 }
 
 /** 历史消息 VO（对应后端 HistoryMessageVo，含新增的历史结束记录） */
@@ -214,6 +229,8 @@ export interface HistoryMessageVo {
   reason?: string
   /** 各连续思考/工具折叠组的耗时（毫秒，done），按发生顺序排列 */
   groupDurations?: Array<number | string>
+  /** 本轮冻结的 Token 用量与最新上下文快照（done），缺失时不存在 */
+  usage?: UsageUpdatePayload | null
 }
 
 /** 权限审批请求（UI 显示用） */

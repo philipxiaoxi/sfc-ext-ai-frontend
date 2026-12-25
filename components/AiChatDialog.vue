@@ -244,6 +244,8 @@
                 </VBtn>
               </template>
             </div>
+            <!-- 底部 Token 用量与上下文占用状态栏，无用量数据时自动隐藏 -->
+            <AiUsageStatusBar :usage="conversationUsage" :model="selectedModel" />
           </div>
         </div>
       </v-navigation-drawer>
@@ -253,11 +255,12 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted, watch, Teleport, nextTick } from 'vue'
-import type { ChatTurn, ConversationEntry, ProviderWithModelsVo, AiConversation, ConversationHistoryVo, PermissionRequest } from '../model'
+import type { AiTokenUsage, ChatTurn, ConversationEntry, LlmModel, ProviderWithModelsVo, AiConversation, ConversationHistoryVo, PermissionRequest } from '../model'
 // FloatingAction（全局悬浮操作项容器）、FLOATING_ACTION_ORDER（排序权重）、APP_OVERLAY_ROOT_ID（常驻覆盖层容器 id）均来自白名单路径 sfc-common/components
 import { UserAvatar, FloatingAction, FLOATING_ACTION_ORDER, APP_OVERLAY_ROOT_ID } from 'sfc-common/components'
 import ConversationList from './ConversationList.vue'
 import AiAssistantTurn from './AiAssistantTurn.vue'
+import AiUsageStatusBar from './AiUsageStatusBar.vue'
 import { aiChatService, AiChatSession } from '../core/AiChatService'
 import { askUserTool, getCurrentUserBrowserUrl, getCurrentUserPath, gotoDiskPath, openLinkForUser, refreshFileList, requireUserUpload } from '../core/CommonTools'
 import {
@@ -268,7 +271,9 @@ import {
   buildConversationFromHistory,
   createChatTurn,
   createSystemNotice,
-  finishTurnLocally
+  finishTurnLocally,
+  mergeTokenUsage,
+  normalizeTokenUsage
 } from '../core/ChatTurnModel'
 import { QueryApi, ConversationApi } from '../api'
 import SfcUtils from 'sfc-common/utils/SfcUtils'
@@ -311,6 +316,37 @@ const pendingPermissions = ref<PermissionRequest[]>([])
 
 /** 当前授权模式 */
 const authMode = ref<'NORMAL' | 'FULL'>('NORMAL')
+
+/** 当前会话已完成轮次累计的 Token 用量（含历史恢复值） */
+const committedUsage = ref<AiTokenUsage | null>(null)
+/** 当前进行中轮次收到的实时 Token 用量快照 */
+const activeTurnUsage = ref<AiTokenUsage | null>(null)
+
+/** 当前会话实时展示用的汇总 Token 用量 */
+const conversationUsage = computed<AiTokenUsage | null>(() => {
+  return mergeTokenUsage(committedUsage.value, activeTurnUsage.value)
+})
+
+/**
+ * 重置当前会话的 Token 用量状态。
+ */
+function resetConversationUsage(): void {
+  committedUsage.value = null
+  activeTurnUsage.value = null
+}
+
+/**
+ * 将当前进行中轮次的 Token 用量合入会话已完成累计，并清空进行中快照。
+ *
+ * @param finalUsage 服务端 DONE 报文冻结的最终用量；未提供时回退使用已收到的实时快照
+ */
+function commitActiveTurnUsage(finalUsage?: AiTokenUsage | null): void {
+  const turnUsage = finalUsage ?? activeTurnUsage.value
+  if (turnUsage) {
+    committedUsage.value = mergeTokenUsage(committedUsage.value, turnUsage)
+  }
+  activeTurnUsage.value = null
+}
 
 /** 授权模式选项 */
 const authModeOptions = [
@@ -397,6 +433,21 @@ const modelOptions = computed(() => {
   return options
 })
 
+/** 当前下拉框选中的完整模型配置，供上下文上限计算与气泡展示使用。 */
+const selectedModel = computed<LlmModel | null>(() => {
+  if (selectedModelId.value == null) {
+    return null
+  }
+  for (const pm of providersWithModels.value) {
+    for (const model of pm.models) {
+      if (model.id === selectedModelId.value) {
+        return model
+      }
+    }
+  }
+  return null
+})
+
 const uid = computed(() => getContext().session.value.user.id)
 
 onMounted(() => {
@@ -464,9 +515,10 @@ async function enterConversation(conv: AiConversation) {
   // 断开当前 WS 连接
   disconnectSession()
 
-  // 清空消息并设置当前对话 ID；历史加载完成前不保留旧会话的本地轮次。
+  // 清空消息并设置当前对话 ID；历史加载完成前不保留旧会话的本地轮次与用量。
   entries.value = []
   activeTurnId = null
+  resetConversationUsage()
   activeConversationId.value = conv.conversationId
   conversationTitle.value = conv.title || 'AI 助手'
 
@@ -475,6 +527,8 @@ async function enterConversation(conv: AiConversation) {
     const res = await SfcUtils.request(ConversationApi.getMessages(conv.conversationId))
     const data: ConversationHistoryVo = (res.data as any).data
     entries.value = buildConversationFromHistory(data)
+    // 恢复历史会话累计 Token 用量与最新上下文占用
+    committedUsage.value = normalizeTokenUsage(data.usage)
   } catch (e) {
     console.error('加载历史消息失败', e)
     SfcUtils.snackbar('加载历史消息失败')
@@ -495,6 +549,7 @@ function startNewSession() {
   disconnectSession()
   entries.value = []
   activeTurnId = null
+  resetConversationUsage()
   activeConversationId.value = null
   chatSessionId = ''
   conversationTitle.value = '新会话'
@@ -611,11 +666,15 @@ async function ensureSession(sessionId?: string): Promise<AiChatSession> {
         purpose: resp.data.purpose,
         arguments: resp.data.arguments
       })
+    } else if (resp.type == 'USAGE_UPDATE') {
+      // 单轮内每次 LLM 子请求结束后覆盖本轮实时累计快照，避免重复累加。
+      activeTurnUsage.value = normalizeTokenUsage(resp.data)
     } else if (resp.type == 'ERROR') {
       // 错误立即结束当前轮次，避免摘要一直停留在“处理中”；后续 DONE 仍可补齐服务端信息。
       if (turn) {
         finishTurnLocally(turn, 'failed', Date.now(), resp.data.message)
       }
+      commitActiveTurnUsage()
       isWaitingForResponse.value = false
       SfcUtils.snackbar(resp.data.message)
     } else if (resp.type == 'DONE') {
@@ -623,6 +682,7 @@ async function ensureSession(sessionId?: string): Promise<AiChatSession> {
       if (turn) {
         applyDonePayload(turn, resp.data)
       }
+      commitActiveTurnUsage(normalizeTokenUsage(resp.data.usage))
       isWaitingForResponse.value = false
       await nextTick()
       if (isCurrent()) {
@@ -683,6 +743,7 @@ async function ensureSession(sessionId?: string): Promise<AiChatSession> {
     const interrupted = currentTurn
       ? finishTurnLocally(currentTurn, 'interrupted', Date.now())
       : false
+    commitActiveTurnUsage()
     isWaitingForResponse.value = false
     pendingPermissions.value = []
     authMode.value = 'NORMAL'
@@ -778,6 +839,7 @@ async function sendMessage() {
   inputText.value = ''
 
   // 发送即创建处理轮次：用户正文、后续思考/工具和终态都会归入这一轮。
+  activeTurnUsage.value = null
   const turn = createChatTurn(text, Date.now())
   addTurn(turn)
   isWaitingForResponse.value = true

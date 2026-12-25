@@ -28,6 +28,7 @@ export type LlmMessageType =
   | 'THINKING_START'
   | 'THINKING_END'
   | 'TEXT'
+  | 'USAGE_UPDATE'
   | 'DONE'
   | 'ERROR'
   | 'TITLE_UPDATE'
@@ -76,6 +77,18 @@ export interface ErrorPayload {
 /** 服务端确认的轮次终态；旧后端可能不返回该字段。 */
 export type DoneStatus = 'COMPLETED' | 'STOPPED' | 'FAILED' | 'INTERRUPTED'
 
+/** USAGE_UPDATE 及 DONE / 历史接口中的 Token 用量载荷（后端 Long 序列化可能为字符串） */
+export interface UsageUpdatePayload {
+  /** 输入 token 总数（包含缓存命中部分） */
+  inputTokens?: number | string | null
+  /** 缓存命中的输入 token 数 */
+  cachedInputTokens?: number | string | null
+  /** 输出 token 数 */
+  outputTokens?: number | string | null
+  /** 最近一次 LLM 调用后的上下文占用 token 数（promptTokens + completionTokens） */
+  contextTokens?: number | string | null
+}
+
 /** DONE 消息 payload */
 export interface DonePayload {
   /** 停止原因 */
@@ -88,6 +101,8 @@ export interface DonePayload {
   status?: DoneStatus
   /** 各连续思考/工具折叠组的耗时（毫秒），按发生顺序排列 */
   groupDurations?: Array<number | string>
+  /** 本轮冻结的 Token 用量与最新上下文快照；未采集到用量时不存在 */
+  usage?: UsageUpdatePayload | null
 }
 
 /** Tool Call 告知消息 payload（已废弃，由 TOOL_CALL_START + TOOL_CALL_END 替代） */
@@ -297,6 +312,7 @@ export type LlmResponse =
   | { type: 'TOOL_CALL_END'; data: ToolCallEndPayload }
   | { type: 'TOOL_CALL_REQ'; data: ToolCallReqPayload }
   | { type: 'REGISTER_TOOL_ACK'; data: string }
+  | { type: 'USAGE_UPDATE'; data: UsageUpdatePayload }
   | { type: 'DONE'; data: DonePayload }
   | { type: 'ERROR'; data: ErrorPayload }
   | { type: 'TITLE_UPDATE'; data: TitleUpdatePayload }
