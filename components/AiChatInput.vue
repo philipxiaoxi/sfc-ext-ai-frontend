@@ -40,7 +40,7 @@
               class="toolbar-chip model-chip text-none px-2"
               :title="currentModelFullLabel"
             >
-              <VIcon icon="mdi-creation-outline" size="15" class="mr-1 flex-shrink-0" />
+              <VIcon icon="mdi-robot-happy-outline" size="15" class="mr-1 flex-shrink-0" />
               <span class="chip-label text-truncate">{{ currentModelShortLabel }}</span>
               <VIcon icon="mdi-chevron-down" size="14" class="ml-1 flex-shrink-0 opacity-70" />
             </VBtn>
