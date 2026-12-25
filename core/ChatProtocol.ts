@@ -35,6 +35,7 @@ export type LlmMessageType =
   | 'REGISTER_TOOL_ACK'
   | 'PERMISSION_REQUEST'
   | 'MODE_SWITCHED'
+  | 'SYSTEM_NOTICE'
 
 // ────────────────────────── 请求 Payload ──────────────────────────
 
@@ -318,3 +319,4 @@ export type LlmResponse =
   | { type: 'TITLE_UPDATE'; data: TitleUpdatePayload }
   | { type: 'PERMISSION_REQUEST'; data: PermissionRequestPayload }
   | { type: 'MODE_SWITCHED'; data: TextPayload }
+  | { type: 'SYSTEM_NOTICE'; data: TextPayload }

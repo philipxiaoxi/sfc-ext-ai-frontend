@@ -1,6 +1,7 @@
 import SfcUtils from 'sfc-common/utils/SfcUtils/index.js'
 import AiChatDialog from './components/AiChatDialog.vue'
 import LlmProviderManager from './components/LlmProviderManager.vue'
+import McpServerManager from './components/McpServerManager.vue'
 import SensitiveToolCallRecord from './components/SensitiveToolCallRecord.vue'
 import { ConditionFunction, getContext, MenuHelper } from 'sfc-common'
 import { h } from 'vue'
@@ -9,6 +10,7 @@ window.bootContext.addProcessor({
   taskName: '注册AI助手',
   execute(app) {
     app.component(LlmProviderManager.name as string, LlmProviderManager)
+    app.component(McpServerManager.name as string, McpServerManager)
     app.component(SensitiveToolCallRecord.name as string, SensitiveToolCallRecord)
   },
   onFinish() {

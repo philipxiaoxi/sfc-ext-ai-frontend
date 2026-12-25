@@ -154,6 +154,157 @@
             </VList>
           </VCard>
         </VMenu>
+
+        <!-- MCP 服务配置与启停：齿轮图标按钮 + VMenu 菜单 -->
+        <VMenu
+          v-model="mcpMenuOpen"
+          location="top start"
+          :offset="8"
+          :close-on-content-click="false"
+        >
+          <template #activator="{ props: menuProps }">
+            <VBtn
+              v-bind="menuProps"
+              size="small"
+              :variant="enabledMcpCount > 0 ? 'tonal' : 'text'"
+              :color="enabledMcpCount > 0 ? 'primary' : undefined"
+              rounded="pill"
+              class="toolbar-chip text-none px-2 flex-shrink-0"
+              :title="mcpButtonTitle"
+            >
+              <VIcon icon="mdi-cog-outline" size="16" class="flex-shrink-0" />
+              <span v-if="enabledMcpCount > 0" class="chip-label ml-1">{{ enabledMcpCount }}</span>
+            </VBtn>
+          </template>
+
+          <VCard
+            min-width="300"
+            max-width="360"
+            color="surface"
+            class="text-on-surface"
+            elevation="6"
+          >
+            <!-- 菜单头部：标题 + 刷新 / 添加 MCP 图标按钮 -->
+            <div class="d-flex align-center justify-space-between px-3 py-2">
+              <div class="d-flex align-center ga-1">
+                <VIcon icon="mdi-puzzle-outline" size="16" color="primary" />
+                <span class="text-subtitle-2 font-weight-medium">MCP 服务</span>
+              </div>
+              <div class="d-flex align-center ga-1">
+                <VBtn
+                  icon="mdi-refresh"
+                  size="x-small"
+                  variant="text"
+                  :loading="mcpLoading"
+                  title="刷新 MCP 列表"
+                  @click="emit('refreshMcp')"
+                />
+                <VBtn
+                  icon="mdi-plus"
+                  size="x-small"
+                  color="primary"
+                  variant="tonal"
+                  title="添加个人 MCP 服务"
+                  @click="onAddMcpClick"
+                />
+              </div>
+            </div>
+            <VDivider />
+
+            <!-- MCP 服务分组列表 -->
+            <div class="mcp-menu-list">
+              <VList
+                v-if="mcpServers.length > 0"
+                density="compact"
+                class="py-1"
+              >
+                <!-- 公共 MCP 分组（仅展示名称与开关，不可编辑/删除） -->
+                <template v-if="publicMcpServers.length > 0">
+                  <VListSubheader class="text-caption font-weight-medium">
+                    公共 MCP
+                  </VListSubheader>
+                  <VListItem
+                    v-for="item in publicMcpServers"
+                    :key="`pub-${item.id}`"
+                    rounded="md"
+                    class="mx-1 mcp-menu-item"
+                  >
+                    <template #title>
+                      <span class="text-body-2 text-truncate">{{ item.name }}</span>
+                    </template>
+                    <template #append>
+                      <VSwitch
+                        :model-value="item.enabled"
+                        :loading="isMcpToggling(item.id)"
+                        :disabled="isMcpToggling(item.id)"
+                        color="primary"
+                        density="compact"
+                        hide-details
+                        inset
+                        class="mcp-switch"
+                        @update:model-value="val => emit('toggleMcp', item, Boolean(val))"
+                      />
+                    </template>
+                  </VListItem>
+                </template>
+
+                <!-- 个人 MCP 分组（支持启停 + 编辑/删除图标按钮） -->
+                <template v-if="personalMcpServers.length > 0">
+                  <VDivider v-if="publicMcpServers.length > 0" class="my-1" />
+                  <VListSubheader class="text-caption font-weight-medium">
+                    个人 MCP
+                  </VListSubheader>
+                  <VListItem
+                    v-for="item in personalMcpServers"
+                    :key="`user-${item.id}`"
+                    rounded="md"
+                    class="mx-1 mcp-menu-item"
+                  >
+                    <template #title>
+                      <span class="text-body-2 text-truncate">{{ item.name }}</span>
+                    </template>
+                    <template v-if="item.description" #subtitle>
+                      <span class="text-caption text-truncate d-block">{{ item.description }}</span>
+                    </template>
+                    <template #append>
+                      <div class="d-flex align-center ga-1">
+                        <VBtn
+                          icon="mdi-pencil-outline"
+                          size="x-small"
+                          variant="text"
+                          title="编辑 MCP 服务"
+                          @click.stop="onEditMcpClick(item)"
+                        />
+                        <VBtn
+                          icon="mdi-delete-outline"
+                          size="x-small"
+                          variant="text"
+                          color="error"
+                          title="删除 MCP 服务"
+                          @click.stop="onDeleteMcpClick(item)"
+                        />
+                        <VSwitch
+                          :model-value="item.enabled"
+                          :loading="isMcpToggling(item.id)"
+                          :disabled="isMcpToggling(item.id)"
+                          color="primary"
+                          density="compact"
+                          hide-details
+                          inset
+                          class="mcp-switch ml-1"
+                          @update:model-value="val => emit('toggleMcp', item, Boolean(val))"
+                        />
+                      </div>
+                    </template>
+                  </VListItem>
+                </template>
+              </VList>
+              <div v-else class="pa-4 text-center text-caption text-medium-emphasis">
+                暂无可用的 MCP 服务，点击右上角 "+" 添加
+              </div>
+            </div>
+          </VCard>
+        </VMenu>
       </div>
 
       <!-- 右侧：发送 / 停止按钮 -->
@@ -183,8 +334,9 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, type PropType } from 'vue'
-import type { AiAuthMode, ModelSelectItem } from '../model'
+import { computed, ref, watch, type PropType } from 'vue'
+import type { IdType } from 'sfc-common/model'
+import type { AiAuthMode, McpAvailableItem, ModelSelectItem } from '../model'
 
 /** 授权模式菜单项定义 */
 interface AuthModeOption {
@@ -222,7 +374,7 @@ const props = defineProps({
   },
   /** 当前选中的模型 ID */
   selectedModelId: {
-    type: Number as PropType<number | null>,
+    type: [Number, String] as PropType<IdType | null>,
     default: null
   },
   /** 按公共/个人分组后的模型下拉项 */
@@ -239,6 +391,21 @@ const props = defineProps({
   isWaitingForResponse: {
     type: Boolean,
     default: false
+  },
+  /** 当前用户可见的 MCP 服务列表（公共 + 个人） */
+  mcpServers: {
+    type: Array as PropType<McpAvailableItem[]>,
+    default: () => []
+  },
+  /** MCP 列表是否正在加载 */
+  mcpLoading: {
+    type: Boolean,
+    default: false
+  },
+  /** 正在切换启停状态的 MCP 服务 ID 集合 */
+  mcpTogglingIds: {
+    type: Array as PropType<IdType[]>,
+    default: () => []
   }
 })
 
@@ -246,13 +413,23 @@ const emit = defineEmits<{
   /** 更新输入文本 */
   (e: 'update:modelValue', value: string): void
   /** 更新选中模型 ID */
-  (e: 'update:selectedModelId', value: number): void
+  (e: 'update:selectedModelId', value: IdType): void
   /** 更新授权模式 */
   (e: 'update:authMode', value: AiAuthMode): void
   /** 触发发送消息 */
   (e: 'send'): void
   /** 触发停止响应 */
   (e: 'stop'): void
+  /** 刷新 MCP 列表 */
+  (e: 'refreshMcp'): void
+  /** 切换指定 MCP 服务的启用状态 */
+  (e: 'toggleMcp', item: McpAvailableItem, enabled: boolean): void
+  /** 点击添加个人 MCP 服务 */
+  (e: 'addMcp'): void
+  /** 点击编辑指定个人 MCP 服务 */
+  (e: 'editMcp', item: McpAvailableItem): void
+  /** 点击删除指定个人 MCP 服务 */
+  (e: 'deleteMcp', item: McpAvailableItem): void
 }>()
 
 /** VTextarea 组件实例引用 */
@@ -263,6 +440,68 @@ const isFocused = ref(false)
 const modelMenuOpen = ref(false)
 /** 授权模式菜单开关状态 */
 const authMenuOpen = ref(false)
+/** MCP 服务配置菜单开关状态 */
+const mcpMenuOpen = ref(false)
+
+/** 公共 MCP 列表 */
+const publicMcpServers = computed(() => props.mcpServers.filter(item => item.isPublic))
+
+/** 个人 MCP 列表 */
+const personalMcpServers = computed(() => props.mcpServers.filter(item => !item.isPublic))
+
+/** 当前已启用的 MCP 服务总数 */
+const enabledMcpCount = computed(() => props.mcpServers.filter(item => item.enabled).length)
+
+/** 齿轮按钮悬浮提示文案 */
+const mcpButtonTitle = computed(() => {
+  if (enabledMcpCount.value > 0) {
+    return `MCP 服务设置（已启用 ${enabledMcpCount.value} 个）`
+  }
+  return 'MCP 服务设置'
+})
+
+// 每次展开 MCP 菜单时触发一次列表刷新，确保与管理后台变更同步
+watch(mcpMenuOpen, open => {
+  if (open) {
+    emit('refreshMcp')
+  }
+})
+
+/**
+ * 判断指定 MCP 服务是否正在执行启停请求。
+ *
+ * @param id MCP 服务 ID
+ * @returns 正在切换返回 true
+ */
+function isMcpToggling(id: IdType): boolean {
+  return props.mcpTogglingIds.includes(id)
+}
+
+/** 点击添加按钮：关闭菜单并通知父组件打开表单弹窗 */
+function onAddMcpClick(): void {
+  mcpMenuOpen.value = false
+  emit('addMcp')
+}
+
+/**
+ * 点击编辑按钮：关闭菜单并通知父组件打开编辑弹窗。
+ *
+ * @param item 目标个人 MCP 项
+ */
+function onEditMcpClick(item: McpAvailableItem): void {
+  mcpMenuOpen.value = false
+  emit('editMcp', item)
+}
+
+/**
+ * 点击删除按钮：关闭菜单并通知父组件执行删除确认。
+ *
+ * @param item 目标个人 MCP 项
+ */
+function onDeleteMcpClick(item: McpAvailableItem): void {
+  mcpMenuOpen.value = false
+  emit('deleteMcp', item)
+}
 
 /** 当前选中的模型选项对象 */
 const currentModelOption = computed(() => {
@@ -270,7 +509,7 @@ const currentModelOption = computed(() => {
     return null
   }
   return props.modelOptions.find(
-    (item): item is Extract<ModelSelectItem, { value: number }> =>
+    (item): item is Extract<ModelSelectItem, { value: IdType }> =>
       'value' in item && item.value === props.selectedModelId
   ) ?? null
 })
@@ -336,7 +575,7 @@ function onKeydown(e: KeyboardEvent): void {
  *
  * @param modelId 模型 ID
  */
-function selectModel(modelId: number): void {
+function selectModel(modelId: IdType): void {
   emit('update:selectedModelId', modelId)
   modelMenuOpen.value = false
 }
@@ -445,5 +684,22 @@ export default defineComponent({
 .auth-option-desc {
   white-space: normal;
   line-height: 1.4;
+}
+
+.mcp-menu-list {
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+.mcp-menu-item {
+  min-height: 40px;
+}
+
+.mcp-switch {
+  flex: none;
+
+  :deep(.v-selection-control) {
+    min-height: 28px;
+  }
 }
 </style>

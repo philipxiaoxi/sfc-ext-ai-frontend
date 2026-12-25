@@ -1,5 +1,19 @@
-import { CommonPageInfo, CommonRequest } from 'sfc-common/model'
-import type { AdapterInfo, AiConversation, ConversationHistoryVo, LlmModel, LlmProvider, ProviderWithModelsVo, SensitiveToolCallQueryParam, SensitiveToolCallRecord } from './model'
+import type { CommonPageInfo, CommonRequest, IdType } from 'sfc-common/model'
+import type {
+  AdapterInfo,
+  AiConversation,
+  ConversationHistoryVo,
+  LlmModel,
+  LlmProvider,
+  McpAvailableItem,
+  McpServerDetail,
+  McpServerSaveParam,
+  McpTestResult,
+  McpToggleParam,
+  ProviderWithModelsVo,
+  SensitiveToolCallQueryParam,
+  SensitiveToolCallRecord
+} from './model'
 
 // ────────────────────────── LLM 适配器 API ──────────────────────────
 
@@ -217,6 +231,99 @@ export namespace SensitiveToolCallRecordApi {
       url: `${sensitiveToolCallPrefix}/records`,
       method: 'get',
       params: param
+    }
+  }
+}
+
+// ────────────────────────── MCP 服务管理 API ──────────────────────────
+
+/** MCP 服务管理 API 前缀 */
+const mcpPrefix = '/service/sfc-ai-service/ai/mcp'
+
+/** MCP 服务管理与偏好配置相关 API */
+export namespace McpServerApi {
+  /**
+   * 获取指定用户的 MCP 服务完整配置列表（管理后台传 uid=0，仅管理员可传公共或他人 uid）
+   * @param uid 可选，目标用户 ID
+   */
+  export function getList(uid?: IdType): CommonRequest<McpServerDetail[]> {
+    return {
+      url: `${mcpPrefix}/list`,
+      method: 'get',
+      params: uid != null ? { uid } : {}
+    }
+  }
+
+  /**
+   * 根据 ID 获取单个 MCP 服务完整配置（用于编辑回显）
+   * @param id MCP 服务 ID
+   */
+  export function get(id: IdType): CommonRequest<McpServerDetail> {
+    return {
+      url: `${mcpPrefix}/get`,
+      method: 'get',
+      params: { id }
+    }
+  }
+
+  /**
+   * 获取当前登录用户在 AI 对话框中可用的 MCP 服务摘要列表（公共 + 个人）
+   */
+  export function getAvailable(): CommonRequest<McpAvailableItem[]> {
+    return {
+      url: `${mcpPrefix}/available`,
+      method: 'get'
+    }
+  }
+
+  /**
+   * 新增或修改 MCP 服务配置
+   * @param param MCP 配置参数
+   */
+  export function save(param: McpServerSaveParam): CommonRequest<McpServerDetail> {
+    return {
+      url: `${mcpPrefix}/save`,
+      method: 'post',
+      data: param,
+      headers: { 'Content-Type': 'application/json' }
+    }
+  }
+
+  /**
+   * 删除指定 MCP 服务
+   * @param id MCP 服务 ID
+   */
+  export function remove(id: IdType): CommonRequest<void> {
+    return {
+      url: `${mcpPrefix}/delete`,
+      method: 'post',
+      params: { id }
+    }
+  }
+
+  /**
+   * 切换当前用户对指定 MCP 服务的启用/停用状态
+   * @param param 切换参数
+   */
+  export function toggle(param: McpToggleParam): CommonRequest<McpAvailableItem> {
+    return {
+      url: `${mcpPrefix}/toggle`,
+      method: 'post',
+      data: param,
+      headers: { 'Content-Type': 'application/json' }
+    }
+  }
+
+  /**
+   * 直接使用表单填写参数临时测试 MCP 连接并发现工具列表
+   * @param param 表单参数
+   */
+  export function test(param: McpServerSaveParam): CommonRequest<McpTestResult> {
+    return {
+      url: `${mcpPrefix}/test`,
+      method: 'post',
+      data: param,
+      headers: { 'Content-Type': 'application/json' }
     }
   }
 }

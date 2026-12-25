@@ -173,8 +173,16 @@
               v-model:auth-mode="authMode"
               :model-options="modelOptions"
               :is-waiting-for-response="isWaitingForResponse"
+              :mcp-servers="mcpServers"
+              :mcp-loading="mcpLoading"
+              :mcp-toggling-ids="mcpTogglingIds"
               @send="sendMessage"
               @stop="stopResponse"
+              @refresh-mcp="loadMcpServers"
+              @toggle-mcp="toggleMcpServer"
+              @add-mcp="openAddMcpDialog"
+              @edit-mcp="openEditMcpDialog"
+              @delete-mcp="deleteMcpServer"
             />
             <!-- 底部 Token 用量与上下文占用状态栏，无用量数据时自动隐藏 -->
             <AiUsageStatusBar :usage="conversationUsage" :model="selectedModel" />
@@ -187,13 +195,15 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted, watch, Teleport, nextTick } from 'vue'
-import type { AiAuthMode, AiTokenUsage, ChatTurn, ConversationEntry, LlmModel, ModelSelectItem, ProviderWithModelsVo, AiConversation, ConversationHistoryVo, PermissionRequest } from '../model'
+import type { IdType } from 'sfc-common/model'
+import type { AiAuthMode, AiTokenUsage, ChatTurn, ConversationEntry, LlmModel, McpAvailableItem, McpServerDetail, ModelSelectItem, ProviderWithModelsVo, AiConversation, ConversationHistoryVo, PermissionRequest } from '../model'
 // FloatingAction（全局悬浮操作项容器）、FLOATING_ACTION_ORDER（排序权重）、APP_OVERLAY_ROOT_ID（常驻覆盖层容器 id）均来自白名单路径 sfc-common/components
 import { UserAvatar, FloatingAction, FLOATING_ACTION_ORDER, APP_OVERLAY_ROOT_ID } from 'sfc-common/components'
 import ConversationList from './ConversationList.vue'
 import AiAssistantTurn from './AiAssistantTurn.vue'
 import AiChatInput from './AiChatInput.vue'
 import AiUsageStatusBar from './AiUsageStatusBar.vue'
+import McpServerFormVue from './McpServerForm.vue'
 import { aiChatService, AiChatSession } from '../core/AiChatService'
 import { askUserTool, getCurrentUserBrowserUrl, getCurrentUserPath, gotoDiskPath, openLinkForUser, refreshFileList, requireUserUpload } from '../core/CommonTools'
 import {
@@ -208,7 +218,7 @@ import {
   mergeTokenUsage,
   normalizeTokenUsage
 } from '../core/ChatTurnModel'
-import { QueryApi, ConversationApi } from '../api'
+import { QueryApi, ConversationApi, McpServerApi } from '../api'
 import SfcUtils from 'sfc-common/utils/SfcUtils'
 import { useAutoScroll } from '../composables/useAutoScroll'
 
@@ -220,7 +230,7 @@ const inputText = ref('')
 /** 按用户发送轮次分组后的对话内容，系统提示保持原有先后顺序。 */
 const entries = ref<ConversationEntry[]>([])
 const providersWithModels = ref<ProviderWithModelsVo[]>([])
-const selectedModelId = ref<number | null>(null)
+const selectedModelId = ref<IdType | null>(null)
 const conversationTitle = ref('AI 助手')
 const isWaitingForResponse = ref(false)
 
@@ -249,6 +259,13 @@ const pendingPermissions = ref<PermissionRequest[]>([])
 
 /** 当前授权模式 */
 const authMode = ref<AiAuthMode>('NORMAL')
+
+/** 当前用户可用的 MCP 服务列表（公共 + 个人） */
+const mcpServers = ref<McpAvailableItem[]>([])
+/** MCP 列表加载状态 */
+const mcpLoading = ref(false)
+/** 正在切换启停状态的 MCP 服务 ID 列表 */
+const mcpTogglingIds = ref<IdType[]>([])
 
 /** 当前会话已完成轮次累计的 Token 用量（含历史恢复值） */
 const committedUsage = ref<AiTokenUsage | null>(null)
@@ -348,8 +365,8 @@ watch(hasRunningTurn, running => {
 }, { immediate: true })
 
 const modelOptions = computed<ModelSelectItem[]>(() => {
-  const publicItems: Extract<ModelSelectItem, { value: number }>[] = []
-  const personalItems: Extract<ModelSelectItem, { value: number }>[] = []
+  const publicItems: Extract<ModelSelectItem, { value: IdType }>[] = []
+  const personalItems: Extract<ModelSelectItem, { value: IdType }>[] = []
 
   // 按公共（uid=0）和个人拆分模型，兼容后端可能将 Long 序列化为字符串的情况
   for (const pm of providersWithModels.value) {
@@ -394,7 +411,137 @@ const uid = computed(() => getContext().session.value.user.id)
 
 onMounted(() => {
   loadModels()
+  loadMcpServers()
 })
+
+/**
+ * 加载当前登录用户可见的全部 MCP 服务摘要（公共 + 个人）。
+ */
+async function loadMcpServers(): Promise<void> {
+  if (!ConditionFunction.hasLogin(getContext())) {
+    mcpServers.value = []
+    return
+  }
+  mcpLoading.value = true
+  try {
+    const res = await SfcUtils.request(McpServerApi.getAvailable())
+    mcpServers.value = (res.data as any).data || []
+  } catch (e) {
+    console.error('加载 MCP 服务列表失败', e)
+  } finally {
+    mcpLoading.value = false
+  }
+}
+
+/**
+ * 切换指定 MCP 服务对当前用户的启用/停用状态。
+ *
+ * @param item    目标 MCP 项
+ * @param enabled 目标启用状态
+ */
+async function toggleMcpServer(item: McpAvailableItem, enabled: boolean): Promise<void> {
+  if (mcpTogglingIds.value.includes(item.id)) {
+    return
+  }
+  mcpTogglingIds.value = [...mcpTogglingIds.value, item.id]
+  try {
+    const res = await SfcUtils.request(McpServerApi.toggle({
+      mcpServerId: item.id,
+      enabled
+    }))
+    const updated: McpAvailableItem | undefined = (res.data as any).data
+    // 同步更新本地状态，避免整表抖动
+    const target = mcpServers.value.find(s => s.id === item.id)
+    if (target) {
+      target.enabled = updated ? updated.enabled : enabled
+    }
+  } catch (err: any) {
+    SfcUtils.snackbar(err?.msg || err?.message || '切换 MCP 服务状态失败')
+  } finally {
+    mcpTogglingIds.value = mcpTogglingIds.value.filter(id => id !== item.id)
+  }
+}
+
+/**
+ * 打开新增个人 MCP 服务的配置对话框。
+ */
+function openAddMcpDialog(): void {
+  if (!ConditionFunction.hasLogin(getContext())) {
+    SfcUtils.snackbar('请先登录后再添加 MCP 服务')
+    return
+  }
+  openMcpFormDialog(null)
+}
+
+/**
+ * 加载完整配置后打开编辑个人 MCP 服务的配置对话框。
+ *
+ * @param item 待编辑的个人 MCP 摘要项
+ */
+async function openEditMcpDialog(item: McpAvailableItem): Promise<void> {
+  if (item.isPublic) {
+    SfcUtils.snackbar('公共 MCP 服务仅支持管理员在管理后台编辑')
+    return
+  }
+  try {
+    const res = await SfcUtils.request(McpServerApi.get(item.id))
+    const detail: McpServerDetail = (res.data as any).data
+    openMcpFormDialog(detail)
+  } catch (err: any) {
+    SfcUtils.snackbar(err?.msg || err?.message || '获取 MCP 服务配置失败')
+  }
+}
+
+/**
+ * 通过统一组件对话框打开 MCP 服务配置表单。
+ *
+ * @param detail 编辑时传入已有完整配置，新增传 null
+ */
+function openMcpFormDialog(detail: McpServerDetail | null): void {
+  const dialog = SfcUtils.openComponentDialog(McpServerFormVue, {
+    title: detail ? '编辑 MCP 服务' : '添加 MCP 服务',
+    props: {
+      initValue: detail,
+      uid: detail?.uid ?? uid.value,
+      isPublic: false
+    },
+    extraDialogOptions: {
+      maxWidth: '640px'
+    },
+    async onConfirm() {
+      const form = dialog.getInstAsForm()
+      const res = await form.submit({ showError: false })
+      if (!res.success) {
+        const err = res.err as { msg?: string; message?: string } | undefined
+        SfcUtils.snackbar(err?.msg || err?.message || '保存 MCP 服务失败')
+        return false
+      }
+      SfcUtils.snackbar(detail ? 'MCP 服务已更新' : 'MCP 服务已添加')
+      await loadMcpServers()
+      return true
+    }
+  })
+}
+
+/**
+ * 确认并删除指定的个人 MCP 服务。
+ *
+ * @param item 待删除的个人 MCP 摘要项
+ */
+async function deleteMcpServer(item: McpAvailableItem): Promise<void> {
+  if (item.isPublic) {
+    SfcUtils.snackbar('公共 MCP 服务不可删除')
+    return
+  }
+  await SfcUtils.confirm(`确定要删除 MCP 服务"${item.name}"吗？`, '删除确认')
+  try {
+    await SfcUtils.request(McpServerApi.remove(item.id))
+    SfcUtils.snackbar('MCP 服务已删除')
+    await loadMcpServers()
+  } catch (err: any) {
+    SfcUtils.snackbar(err?.msg || err?.message || '删除 MCP 服务失败')
+  }
+}
 
 async function loadModels() {
   try {
@@ -402,7 +549,7 @@ async function loadModels() {
     providersWithModels.value = data
     // 默认选中分组后的第一个实际模型（优先公共模型，跳过分组标题项）
     const firstModel = modelOptions.value.find(
-      (item): item is Extract<ModelSelectItem, { value: number }> => 'value' in item
+      (item): item is Extract<ModelSelectItem, { value: IdType }> => 'value' in item
     )
     selectedModelId.value = firstModel ? firstModel.value : null
   } catch (e) {
@@ -674,6 +821,12 @@ async function ensureSession(sessionId?: string): Promise<AiChatSession> {
       isSyncingAuthMode = false
       entries.value.push(createSystemNotice(content))
       nextTick(scrollToBottom)
+    } else if (resp.type == 'SYSTEM_NOTICE') {
+      // 收到通用系统提示（如单个 MCP 服务连接异常已自动降级跳过）
+      const content = resp.data.content
+      if (!content) return
+      entries.value.push(createSystemNotice(content))
+      nextTick(scrollToBottom)
     }
   })
   session.onClose(() => {
@@ -842,7 +995,7 @@ function rejectPermission(toolCallId: string) {
 
 <script lang="ts">
 import { defineComponent } from 'vue'
-import { getContext } from 'sfc-common'
+import { ConditionFunction, getContext } from 'sfc-common'
 
 export default defineComponent({
   name: 'AiChatDialog'

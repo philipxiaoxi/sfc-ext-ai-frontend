@@ -331,5 +331,122 @@ export type ModelSelectItem =
     /** 精简展示标签（模型 ID），用于底部胶囊按钮 */
     shortLabel: string
     /** 模型主键 ID */
-    value: number
+    value: IdType
   }
+
+// ────────────────────────── MCP 服务相关模型 ──────────────────────────
+
+/** MCP 客户端传输协议类型 */
+export type McpTransportType = 'STREAMABLE_HTTP' | 'SSE' | 'STDIO'
+
+/** MCP 服务完整配置详情（仅返回给数据归属用户本人或管理员） */
+export interface McpServerDetail {
+  /** 主键 ID */
+  id?: IdType
+  /** 归属用户 ID（0 表示管理员公共 MCP） */
+  uid?: IdType
+  /** 服务显示名称 */
+  name: string
+  /** 简要说明（可选） */
+  description?: string
+  /** 传输协议类型 */
+  transportType: McpTransportType
+  /** 远程 MCP 地址（STREAMABLE_HTTP / SSE 使用） */
+  url?: string
+  /** 自定义请求头键值对（STREAMABLE_HTTP / SSE 使用） */
+  headers?: Record<string, string>
+  /** STDIO 启动命令（仅管理员 STDIO 使用） */
+  command?: string
+  /** STDIO 命令参数列表（仅管理员 STDIO 使用） */
+  args?: string[]
+  /** STDIO 环境变量键值对（仅管理员 STDIO 使用） */
+  env?: Record<string, string>
+  /** 请求超时时间（秒） */
+  timeoutSeconds?: number | null
+  /** 启用状态（公共 MCP 表示全局启用；个人 MCP 表示个人启用） */
+  enabled?: boolean
+  /** 是否默认对普通用户启用（仅公共 MCP 有效） */
+  defaultEnabled?: boolean
+  /** 创建时间 */
+  createAt?: string | number
+  /** 更新时间 */
+  updateAt?: string | number
+}
+
+/** MCP 服务新增、编辑与测试连接请求参数 */
+export interface McpServerSaveParam {
+  /** 主键 ID（编辑时传入，新增与纯测试可省略） */
+  id?: IdType
+  /** 归属用户 ID（0 表示公共 MCP，仅管理员可传） */
+  uid?: IdType
+  /** 服务显示名称 */
+  name: string
+  /** 简要说明（可选） */
+  description?: string
+  /** 传输协议类型 */
+  transportType: McpTransportType
+  /** 远程 MCP 地址 */
+  url?: string
+  /** 自定义请求头键值对 */
+  headers?: Record<string, string>
+  /** STDIO 启动命令 */
+  command?: string
+  /** STDIO 命令参数列表 */
+  args?: string[]
+  /** STDIO 环境变量键值对 */
+  env?: Record<string, string>
+  /** 请求超时时间（秒） */
+  timeoutSeconds?: number | null
+  /** 启用状态 */
+  enabled?: boolean
+  /** 是否默认对普通用户启用（仅公共 MCP 有效） */
+  defaultEnabled?: boolean
+}
+
+/** AI 对话框 MCP 菜单展示项（公共 MCP 仅暴露最小非敏感字段） */
+export interface McpAvailableItem {
+  /** MCP 服务主键 ID */
+  id: IdType
+  /** MCP 服务显示名称 */
+  name: string
+  /** MCP 服务简要说明（公共 MCP 不返回） */
+  description?: string | null
+  /** 是否为管理员公共 MCP（公共 MCP 在聊天框仅支持启停，不可编辑/删除） */
+  isPublic: boolean
+  /** 当前用户视角下是否已启用 */
+  enabled: boolean
+}
+
+/** 切换 MCP 服务启用状态的请求参数 */
+export interface McpToggleParam {
+  /** 目标 MCP 服务主键 ID */
+  mcpServerId: IdType
+  /** 目标启用状态 */
+  enabled: boolean
+}
+
+/** MCP 服务端暴露的单个工具摘要 */
+export interface McpToolInfo {
+  /** 工具原始名称 */
+  name: string
+  /** 工具功能描述 */
+  description?: string
+}
+
+/** MCP 测试连接响应结果 */
+export interface McpTestResult {
+  /** 是否连接并握手成功 */
+  success: boolean
+  /** 成功或失败说明文案 */
+  message: string
+  /** 握手与拉取工具列表总耗时（毫秒） */
+  durationMs: number
+  /** 远端服务端声明名称 */
+  serverName?: string
+  /** 远端服务端声明版本 */
+  serverVersion?: string
+  /** 协商后的 MCP 协议版本 */
+  protocolVersion?: string
+  /** 从服务端发现的工具清单 */
+  tools: McpToolInfo[]
+}
