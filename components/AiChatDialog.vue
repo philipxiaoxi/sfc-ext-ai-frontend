@@ -90,9 +90,7 @@
                   <div class="message-avatar flex-shrink-0">
                     <UserAvatar :size="32" :uid="uid" />
                   </div>
-                  <div class="user-message-bubble bg-primary text-on-primary rounded-lg rounded-br-0 px-4">
-                    {{ entry.turn.userContent }}
-                  </div>
+                  <div class="user-message-bubble bg-primary text-on-primary rounded-lg rounded-br-0 px-4 py-2">{{ entry.turn.userContent.trim() }}</div>
                 </div>
 
                 <!-- AI 助手不再使用消息头像，思考与工具调用收在轮次内的处理块中 -->
@@ -169,81 +167,15 @@
           </div>
           <VDivider />
           <div class="pa-3">
-            <div class="d-flex ga-2 align-end">
-              <VTextField
-                v-model="inputText"
-                density="comfortable"
-                hide-details
-                placeholder="输入消息..."
-                variant="outlined"
-                class="flex-grow-1"
-                @keydown.enter="onInputEnter"
-              />
-              <VMenu
-                location="top end"
-                offset="8"
-                :close-on-content-click="false"
-              >
-                <template #activator="{ props }">
-                  <VBtn
-                    v-bind="props"
-                    icon="mdi-cog-outline"
-                    size="40"
-                    variant="flat"
-                    color="default"
-                  />
-                </template>
-                <VCard
-                  min-width="280"
-                  max-width="320"
-                >
-                  <VCardText class="pa-3">
-                    <VSelect
-                      v-model="selectedModelId"
-                      :items="modelOptions"
-                      item-title="label"
-                      item-value="value"
-                      label="选择模型"
-                      density="compact"
-                      variant="outlined"
-                      hide-details
-                      class="mb-3"
-                    />
-                    <VSelect
-                      v-model="authMode"
-                      :items="authModeOptions"
-                      item-title="label"
-                      item-value="value"
-                      label="授权模式"
-                      density="compact"
-                      variant="outlined"
-                      hide-details
-                    />
-                  </VCardText>
-                </VCard>
-              </VMenu>
-              <template v-if="isWaitingForResponse">
-                <VBtn
-                  color="error"
-                  size="40"
-                  variant="text"
-                  @click="stopResponse"
-                >
-                  <VIcon icon="mdi-stop" />
-                </VBtn>
-              </template>
-              <template v-else>
-                <VBtn
-                  :disabled="!inputText.trim() || selectedModelId == null"
-                  color="primary"
-                  size="40"
-                  variant="flat"
-                  @click="sendMessage"
-                >
-                  <VIcon icon="mdi-arrow-up" />
-                </VBtn>
-              </template>
-            </div>
+            <AiChatInput
+              v-model="inputText"
+              v-model:selected-model-id="selectedModelId"
+              v-model:auth-mode="authMode"
+              :model-options="modelOptions"
+              :is-waiting-for-response="isWaitingForResponse"
+              @send="sendMessage"
+              @stop="stopResponse"
+            />
             <!-- 底部 Token 用量与上下文占用状态栏，无用量数据时自动隐藏 -->
             <AiUsageStatusBar :usage="conversationUsage" :model="selectedModel" />
           </div>
@@ -255,11 +187,12 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted, watch, Teleport, nextTick } from 'vue'
-import type { AiTokenUsage, ChatTurn, ConversationEntry, LlmModel, ProviderWithModelsVo, AiConversation, ConversationHistoryVo, PermissionRequest } from '../model'
+import type { AiAuthMode, AiTokenUsage, ChatTurn, ConversationEntry, LlmModel, ModelSelectItem, ProviderWithModelsVo, AiConversation, ConversationHistoryVo, PermissionRequest } from '../model'
 // FloatingAction（全局悬浮操作项容器）、FLOATING_ACTION_ORDER（排序权重）、APP_OVERLAY_ROOT_ID（常驻覆盖层容器 id）均来自白名单路径 sfc-common/components
 import { UserAvatar, FloatingAction, FLOATING_ACTION_ORDER, APP_OVERLAY_ROOT_ID } from 'sfc-common/components'
 import ConversationList from './ConversationList.vue'
 import AiAssistantTurn from './AiAssistantTurn.vue'
+import AiChatInput from './AiChatInput.vue'
 import AiUsageStatusBar from './AiUsageStatusBar.vue'
 import { aiChatService, AiChatSession } from '../core/AiChatService'
 import { askUserTool, getCurrentUserBrowserUrl, getCurrentUserPath, gotoDiskPath, openLinkForUser, refreshFileList, requireUserUpload } from '../core/CommonTools'
@@ -315,7 +248,7 @@ const conversationsLoading = ref(false)
 const pendingPermissions = ref<PermissionRequest[]>([])
 
 /** 当前授权模式 */
-const authMode = ref<'NORMAL' | 'FULL'>('NORMAL')
+const authMode = ref<AiAuthMode>('NORMAL')
 
 /** 当前会话已完成轮次累计的 Token 用量（含历史恢复值） */
 const committedUsage = ref<AiTokenUsage | null>(null)
@@ -347,12 +280,6 @@ function commitActiveTurnUsage(finalUsage?: AiTokenUsage | null): void {
   }
   activeTurnUsage.value = null
 }
-
-/** 授权模式选项 */
-const authModeOptions = [
-  { label: '普通授权', value: 'NORMAL' },
-  { label: '完全授权', value: 'FULL' }
-]
 
 /**
  * 查找当前仍在接收事件的轮次；返回响应式代理以便后续增量能触发界面更新。
@@ -420,14 +347,9 @@ watch(hasRunningTurn, running => {
   }
 }, { immediate: true })
 
-/** 下拉框模型选项（支持分组标题与可选模型项） */
-type ModelSelectItem =
-  | { type: 'subheader'; label: string }
-  | { label: string; value: number }
-
 const modelOptions = computed<ModelSelectItem[]>(() => {
-  const publicItems: { label: string; value: number }[] = []
-  const personalItems: { label: string; value: number }[] = []
+  const publicItems: Extract<ModelSelectItem, { value: number }>[] = []
+  const personalItems: Extract<ModelSelectItem, { value: number }>[] = []
 
   // 按公共（uid=0）和个人拆分模型，兼容后端可能将 Long 序列化为字符串的情况
   for (const pm of providersWithModels.value) {
@@ -436,6 +358,7 @@ const modelOptions = computed<ModelSelectItem[]>(() => {
     for (const model of pm.models) {
       target.push({
         label: `${pm.provider.name} / ${model.modelId}`,
+        shortLabel: model.modelId,
         value: model.id!
       })
     }
@@ -479,7 +402,7 @@ async function loadModels() {
     providersWithModels.value = data
     // 默认选中分组后的第一个实际模型（优先公共模型，跳过分组标题项）
     const firstModel = modelOptions.value.find(
-      (item): item is { label: string; value: number } => 'value' in item
+      (item): item is Extract<ModelSelectItem, { value: number }> => 'value' in item
     )
     selectedModelId.value = firstModel ? firstModel.value : null
   } catch (e) {
@@ -838,14 +761,9 @@ onUnmounted(() => {
   })
 })
 
-function onInputEnter(e: KeyboardEvent) {
-  if (e.isComposing) return
-  sendMessage()
-}
-
 async function sendMessage() {
   const text = inputText.value.trim()
-  if (!text || selectedModelId.value == null) return
+  if (!text || selectedModelId.value == null || isWaitingForResponse.value) return
 
   // 如果在列表模式，自动开启新会话，并切换到 chat 模式防止后续消息再次触发
   if (viewMode.value === 'list') {

@@ -313,3 +313,23 @@ export interface SensitiveToolCallQueryParam {
   /** 结束时间（毫秒时间戳，可选） */
   endTime?: number
 }
+
+/** AI 助手授权模式：NORMAL 普通授权（敏感操作需审批），FULL 完全授权（自动执行） */
+export type AiAuthMode = 'NORMAL' | 'FULL'
+
+/** 模型选择下拉项（支持公共/个人分组标题与可选模型项） */
+export type ModelSelectItem =
+  | {
+    /** 分组标题标记 */
+    type: 'subheader'
+    /** 分组名称 */
+    label: string
+  }
+  | {
+    /** 完整展示标签（提供商 / 模型 ID） */
+    label: string
+    /** 精简展示标签（模型 ID），用于底部胶囊按钮 */
+    shortLabel: string
+    /** 模型主键 ID */
+    value: number
+  }
