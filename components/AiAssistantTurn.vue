@@ -13,13 +13,16 @@
       </div>
     </template>
 
-    <div v-if="showTurnStatus" class="turn-status d-flex align-center ga-1">
-      <VIcon :icon="statusIcon" :color="statusColor" size="14" />
-      <span>{{ statusText }}</span>
-      <template v-if="statusMeta">
-        <span>·</span>
-        <span>{{ statusMeta }}</span>
-      </template>
+    <div v-if="showTurnStatus" class="turn-status">
+      <div class="turn-status-summary">
+        <VIcon :icon="statusIcon" :color="statusColor" size="14" class="turn-status-icon" />
+        <span class="turn-status-text">{{ statusText }}</span>
+        <template v-if="statusModelName">
+          <span class="turn-status-separator">·</span>
+          <span class="turn-status-model">{{ statusModelName }}</span>
+        </template>
+      </div>
+      <div v-if="statusReason" class="turn-status-reason">{{ statusReason }}</div>
     </div>
   </div>
 </template>
@@ -201,18 +204,19 @@ const statusText = computed(() => {
 })
 
 /**
- * 状态行附带信息：保留模型名称，并补充非默认的结束原因。
+ * 状态摘要行附带的模型名称，与状态文案同行展示。
  */
-const statusMeta = computed(() => {
+const statusModelName = computed(() => props.turn.modelId || '')
+
+/**
+ * 状态行附带的非默认结束原因或错误提示，独立换行展示，避免挤压状态摘要。
+ */
+const statusReason = computed(() => {
   const genericReasons = ['已完成', '已停止', '连接已断开']
-  const parts: string[] = []
-  if (props.turn.modelId) {
-    parts.push(props.turn.modelId)
-  }
   if (props.turn.reason && !genericReasons.includes(props.turn.reason)) {
-    parts.push(props.turn.reason)
+    return props.turn.reason
   }
-  return parts.join(' · ')
+  return ''
 })
 </script>
 
@@ -249,5 +253,37 @@ const statusMeta = computed(() => {
   font-size: 12px;
   line-height: 1.5;
   word-break: break-word;
+}
+
+.turn-status-summary {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.turn-status-icon {
+  flex-shrink: 0;
+}
+
+.turn-status-text {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.turn-status-separator {
+  flex-shrink: 0;
+}
+
+.turn-status-model {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.turn-status-reason {
+  margin-top: 2px;
+  padding-left: 18px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 </style>

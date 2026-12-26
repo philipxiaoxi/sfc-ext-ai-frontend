@@ -42,7 +42,6 @@ import { CommonForm, defineForm } from 'sfc-common'
 import { Validators } from 'sfc-common'
 import { computed } from 'vue'
 import type { LlmModel } from '../model'
-import { ModelApi } from '../api'
 
 const formRef = ref() as Ref<CommonForm>
 
@@ -69,12 +68,12 @@ const emits = defineEmits<{
 }>()
 
 /**
- * 提交保存模型
+ * 提交表单并返回模型配置数据。
+ * 由调用方（提供商表单）根据提供商是否已持久化决定立即保存还是暂存到本地列表。
  */
 const submit = async() => {
-  const res = await ModelApi.save(formData as LlmModel)
   emits('submit')
-  return res
+  return { ...formData } as LlmModel
 }
 
 const formInst = defineForm({
@@ -84,7 +83,7 @@ const formInst = defineForm({
   formData: {
     modelId: '',
     contextLength: null as number | null,
-    reasoning: '',
+    reasoningEffect: '',
     llmProviderId: props.providerId,
     uid: props.uid
   } as LlmModel,

@@ -221,6 +221,8 @@ function formatContextLength(val: number | undefined | null): string {
  * @param model 编辑时传入已有模型，新增传 null
  */
 function openModelForm(model: LlmModel | null) {
+  // 提供商已持久化时模型可直接保存；新增提供商时模型先暂存本地，随提供商一起提交
+  const canPersistImmediately = !!props.initValue?.id
   const dialog = window.SfcUtils.openComponentDialog(LlmModelFormVue, {
     title: model ? '编辑模型' : '添加模型',
     props: {
@@ -238,7 +240,23 @@ function openModelForm(model: LlmModel | null) {
         window.SfcUtils.snackbar(res.err?.message || '保存模型失败')
         return false
       }
-      // 模型已通过 API 保存，重新加载模型列表
+      const modelData = form.getFormData() as LlmModel
+      if (!canPersistImmediately) {
+        // 新增提供商尚未保存，先把模型加入本地列表，保存提供商时再统一关联并持久化
+        if (model) {
+          Object.assign(model, modelData)
+        } else {
+          models.value.push({ ...modelData, llmProviderId: 0 })
+        }
+        return true
+      }
+      // 提供商已存在，直接保存模型后重新加载模型列表
+      try {
+        await ModelApi.save(modelData)
+      } catch (err: any) {
+        window.SfcUtils.snackbar(err?.msg || err?.message || '保存模型失败')
+        return false
+      }
       await loadModels()
       return true
     }
@@ -286,24 +304,31 @@ async function loadModels() {
  */
 const submit = async() => {
   const provider = { ...formData } as LlmProvider
+  const isCreate = !provider.id
+  let res: any
   // 新增模式：先保存提供商获得 ID
-  if (!provider.id) {
-    const res = await ProviderApi.save(provider)
+  if (isCreate) {
+    res = await ProviderApi.save(provider)
     const saved = (res as any).data || res
     provider.id = saved.id
+    // 同步回表单数据，避免后续模型保存失败重试时重复新增提供商
+    formData.id = provider.id
   }
   // 保存本地未持久化的模型
   for (const model of models.value) {
     if (!model.id) {
       model.llmProviderId = provider.id!
-      try {
-        await ModelApi.save(model)
-      } catch {
-        // 单个模型保存失败继续
+      const modelRes = await ModelApi.save(model)
+      const savedModel = (modelRes as any).data || modelRes
+      if (savedModel?.id) {
+        model.id = savedModel.id
       }
     }
   }
-  const res = await ProviderApi.save(provider)
+  // 新增时提供商已保存过，仅编辑模式需要保存提供商本身的修改
+  if (!isCreate) {
+    res = await ProviderApi.save(provider)
+  }
   emits('submit')
   return res
 }
