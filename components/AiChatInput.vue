@@ -4,6 +4,33 @@
     :class="{ 'ai-chat-input--focused': isFocused }"
     @click="onContainerClick"
   >
+    <!-- 已添加图片的待发送预览；移除只取消本次发送，不删除已上传的 AttachStorage 原件 -->
+    <div v-if="attachments.length > 0" class="attachment-strip">
+      <div
+        v-for="attachment in attachments"
+        :key="attachment.clientId"
+        class="attachment-item"
+        :title="attachment.name"
+      >
+        <img v-if="attachment.previewUrl" :src="attachment.previewUrl" :alt="attachment.name">
+        <div v-else class="attachment-item__placeholder">
+          <VIcon icon="mdi-image-outline" size="22" />
+        </div>
+        <div v-if="attachment.uploading" class="attachment-item__mask">
+          <VProgressCircular indeterminate size="20" width="2" />
+        </div>
+        <button
+          type="button"
+          class="attachment-item__remove"
+          :aria-label="`移除 ${attachment.name}`"
+          :disabled="isWaitingForResponse"
+          @click.stop="removeAttachment(attachment.clientId)"
+        >
+          <VIcon icon="mdi-close" size="12" />
+        </button>
+      </div>
+    </div>
+
     <!-- 多行消息输入区域：无边框融入复合容器，默认 2 行起，最多自动长高至 6 行 -->
     <VTextarea
       ref="textareaRef"
@@ -307,28 +334,103 @@
         </VMenu>
       </div>
 
-      <!-- 右侧：发送 / 停止按钮 -->
-      <VBtn
-        v-if="isWaitingForResponse"
-        icon="mdi-stop"
-        color="error"
-        size="32"
-        variant="tonal"
-        class="flex-shrink-0"
-        title="停止生成"
-        @click="emit('stop')"
-      />
-      <VBtn
-        v-else
-        icon="mdi-arrow-up"
-        color="primary"
-        size="32"
-        variant="flat"
-        class="flex-shrink-0"
-        :disabled="!canSend"
-        :title="sendButtonTitle"
-        @click="emit('send')"
-      />
+      <!-- 右侧：添加图片附件与发送 / 停止按钮 -->
+      <div class="d-flex align-center ga-1 flex-shrink-0">
+        <VMenu
+          v-model="attachmentMenuOpen"
+          location="top end"
+          :offset="8"
+        >
+          <template #activator="{ props: menuProps }">
+            <VBtn
+              v-bind="menuProps"
+              icon="mdi-image-plus-outline"
+              size="32"
+              variant="text"
+              rounded="circle"
+              class="flex-shrink-0"
+              :disabled="!imageInputEnabled || isWaitingForResponse || atMaxAttachments"
+              :title="attachmentButtonTitle"
+            />
+          </template>
+          <VCard min-width="220" color="surface" class="text-on-surface" elevation="6">
+            <VList density="compact" class="py-1">
+              <VListItem
+                :disabled="!imageInputEnabled || isWaitingForResponse"
+                rounded="md"
+                class="mx-1"
+                @click="chooseNetdiskImage('private')"
+              >
+                <template #prepend>
+                  <VIcon icon="mdi-folder-outline" size="18" />
+                </template>
+                <template #title>
+                  <span class="text-body-2">从私人网盘选择</span>
+                </template>
+              </VListItem>
+              <VListItem
+                :disabled="!imageInputEnabled || isWaitingForResponse"
+                rounded="md"
+                class="mx-1"
+                @click="chooseNetdiskImage('public')"
+              >
+                <template #prepend>
+                  <VIcon icon="mdi-cloud-outline" size="18" />
+                </template>
+                <template #title>
+                  <span class="text-body-2">从公共网盘选择</span>
+                </template>
+              </VListItem>
+              <VListItem
+                :disabled="!imageInputEnabled || isWaitingForResponse || !canUploadLocal"
+                rounded="md"
+                class="mx-1"
+                @click="triggerLocalFileUpload"
+              >
+                <template #prepend>
+                  <VIcon icon="mdi-upload-outline" size="18" />
+                </template>
+                <template #title>
+                  <span class="text-body-2">上传本地图片</span>
+                </template>
+                <template v-if="!canUploadLocal" #subtitle>
+                  <span class="text-caption">仅登录用户可用</span>
+                </template>
+              </VListItem>
+            </VList>
+          </VCard>
+        </VMenu>
+        <input
+          ref="localFileInputRef"
+          class="d-none"
+          type="file"
+          accept="image/jpeg,image/png,image/webp,image/gif"
+          multiple
+          @change="onLocalFileChange"
+        >
+
+        <VBtn
+          v-if="isWaitingForResponse"
+          icon="mdi-stop"
+          color="error"
+          size="32"
+          variant="tonal"
+          class="flex-shrink-0"
+          title="停止生成"
+          @click="emit('stop')"
+        />
+        <VBtn
+          v-else
+          icon="mdi-arrow-up"
+          color="primary"
+          size="32"
+          variant="flat"
+          class="flex-shrink-0"
+          :disabled="!canSend"
+          :title="sendButtonTitle"
+          @click="emit('send')"
+        />
+      </div>
     </div>
   </div>
 </template>
@@ -336,7 +438,10 @@
 <script setup lang="ts">
 import { computed, ref, watch, type PropType } from 'vue'
 import type { IdType } from 'sfc-common/model'
-import type { AiAuthMode, McpAvailableItem, ModelSelectItem } from '../model'
+import type { AiAuthMode, ChatAttachmentDraft, McpAvailableItem, ModelSelectItem } from '../model'
+
+/** 单个用户轮次最多可添加的图片数，与后端默认策略保持一致。 */
+const MAX_ATTACHMENTS = 4
 
 /** 授权模式菜单项定义 */
 interface AuthModeOption {
@@ -406,6 +511,21 @@ const props = defineProps({
   mcpTogglingIds: {
     type: Array as PropType<IdType[]>,
     default: () => []
+  },
+  /** 尚待发送的图片附件 */
+  attachments: {
+    type: Array as PropType<ChatAttachmentDraft[]>,
+    default: () => []
+  },
+  /** 当前所选模型是否支持图片输入 */
+  imageInputEnabled: {
+    type: Boolean,
+    default: false
+  },
+  /** 当前用户是否已登录，可上传本地图片 */
+  canUploadLocal: {
+    type: Boolean,
+    default: false
   }
 })
 
@@ -430,6 +550,12 @@ const emit = defineEmits<{
   (e: 'editMcp', item: McpAvailableItem): void
   /** 点击删除指定个人 MCP 服务 */
   (e: 'deleteMcp', item: McpAvailableItem): void
+  /** 从指定网盘区域选择图片 */
+  (e: 'addNetdiskImage', disk: 'public' | 'private'): void
+  /** 上传本地图片文件 */
+  (e: 'addLocalFiles', files: File[]): void
+  /** 移除一张待发送图片 */
+  (e: 'removeAttachment', clientId: string): void
 }>()
 
 /** VTextarea 组件实例引用 */
@@ -442,6 +568,27 @@ const modelMenuOpen = ref(false)
 const authMenuOpen = ref(false)
 /** MCP 服务配置菜单开关状态 */
 const mcpMenuOpen = ref(false)
+/** 添加图片菜单开关状态 */
+const attachmentMenuOpen = ref(false)
+/** 本地图片文件选择器引用 */
+const localFileInputRef = ref<HTMLInputElement | null>(null)
+
+/** 待发送图片是否达到本轮上限 */
+const atMaxAttachments = computed(() => props.attachments.length >= MAX_ATTACHMENTS)
+
+/** 添加图片按钮的悬浮提示 */
+const attachmentButtonTitle = computed(() => {
+  if (!props.imageInputEnabled) {
+    return '当前模型不支持图片输入'
+  }
+  if (atMaxAttachments.value) {
+    return `本轮最多添加 ${MAX_ATTACHMENTS} 张图片`
+  }
+  return '添加图片'
+})
+
+/** 是否还有图片正在上传 */
+const hasUploadingAttachment = computed(() => props.attachments.some(item => item.uploading))
 
 /** 公共 MCP 列表 */
 const publicMcpServers = computed(() => props.mcpServers.filter(item => item.isPublic))
@@ -534,13 +681,23 @@ const currentAuthOption = computed<AuthModeOption>(() => {
 
 /** 当前是否满足发送条件 */
 const canSend = computed(() => {
-  return !props.isWaitingForResponse && props.modelValue.trim().length > 0 && props.selectedModelId != null
+  const hasReadyAttachments = props.attachments.length > 0 && props.attachments.every(
+    item => !item.uploading && (item.source === 'netdisk' || Boolean(item.attachmentId))
+  )
+  return !props.isWaitingForResponse && props.selectedModelId != null
+    && (props.modelValue.trim().length > 0 || hasReadyAttachments)
 })
 
 /** 发送按钮悬浮提示文案 */
 const sendButtonTitle = computed(() => {
   if (props.selectedModelId == null) {
     return '请先选择模型'
+  }
+  if (hasUploadingAttachment.value) {
+    return '图片上传中，请稍候'
+  }
+  if (props.attachments.length > 0 && props.modelValue.trim().length === 0) {
+    return '发送图片（Enter）'
   }
   return '发送消息（Enter）'
 })
@@ -578,6 +735,51 @@ function onKeydown(e: KeyboardEvent): void {
 function selectModel(modelId: IdType): void {
   emit('update:selectedModelId', modelId)
   modelMenuOpen.value = false
+}
+
+/**
+ * 选择从网盘添加图片，关闭添加菜单并通知父组件打开网盘选择器。
+ *
+ * @param disk 网盘区域
+ */
+function chooseNetdiskImage(disk: 'public' | 'private'): void {
+  attachmentMenuOpen.value = false
+  emit('addNetdiskImage', disk)
+}
+
+/**
+ * 触发隐藏的本地文件选择器。
+ */
+function triggerLocalFileUpload(): void {
+  attachmentMenuOpen.value = false
+  if (!props.canUploadLocal) {
+    return
+  }
+  localFileInputRef.value?.click()
+}
+
+/**
+ * 将本地选择的文件交给父组件上传，并清空 input 以允许再次选择同一文件。
+ *
+ * @param event 文件输入变更事件
+ */
+function onLocalFileChange(event: Event): void {
+  const input = event.target as HTMLInputElement
+  const files = Array.from(input.files || [])
+  input.value = ''
+  attachmentMenuOpen.value = false
+  if (files.length > 0) {
+    emit('addLocalFiles', files)
+  }
+}
+
+/**
+ * 通知父组件移除指定待发送图片。
+ *
+ * @param clientId 图片草稿 ID
+ */
+function removeAttachment(clientId: string): void {
+  emit('removeAttachment', clientId)
 }
 
 /**
@@ -633,6 +835,67 @@ export default defineComponent({
       border-color: rgb(var(--v-theme-primary));
     }
   }
+}
+
+.attachment-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 0 4px 8px;
+}
+
+.attachment-item {
+  position: relative;
+  width: 64px;
+  height: 64px;
+  overflow: hidden;
+  border: 1px solid rgba(var(--v-theme-on-surface), 0.16);
+  border-radius: 8px;
+  background: rgba(var(--v-theme-on-surface), 0.04);
+}
+
+.attachment-item > img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.attachment-item__placeholder,
+.attachment-item__mask {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+}
+
+.attachment-item__mask {
+  position: absolute;
+  inset: 0;
+  background: rgba(var(--v-theme-surface), 0.72);
+}
+
+.attachment-item__remove {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  color: rgb(var(--v-theme-on-surface));
+  background: rgba(var(--v-theme-surface), 0.9);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+  cursor: pointer;
+}
+
+.attachment-item__remove:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .ai-chat-textarea {

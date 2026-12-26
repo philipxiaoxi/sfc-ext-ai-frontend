@@ -84,13 +84,23 @@
               <div v-else class="conversation-turn mb-4">
                 <!-- 用户消息保留头像并靠右显示 -->
                 <div
-                  v-if="entry.turn.userContent"
+                  v-if="entry.turn.userContent || entry.turn.userAttachments?.length"
                   class="user-message-row d-flex ga-3 mb-3 flex-row-reverse"
                 >
                   <div class="message-avatar flex-shrink-0">
                     <UserAvatar :size="32" :uid="uid" />
                   </div>
-                  <div class="user-message-bubble bg-primary text-on-primary rounded-lg rounded-br-0 px-4 py-2">{{ entry.turn.userContent.trim() }}</div>
+                  <div
+                    class="user-message-bubble bg-primary text-on-primary rounded-lg rounded-br-0"
+                    :class="entry.turn.userAttachments?.length ? 'pa-2' : 'px-4 py-2'"
+                  >
+                    <AiMediaGallery
+                      v-if="entry.turn.userAttachments?.length"
+                      :attachments="entry.turn.userAttachments"
+                      :class="{ 'mb-2': entry.turn.userContent?.trim() }"
+                    />
+                    <div v-if="entry.turn.userContent?.trim()" class="user-message-text">{{ entry.turn.userContent.trim() }}</div>
+                  </div>
                 </div>
 
                 <!-- AI 助手不再使用消息头像，思考与工具调用收在轮次内的处理块中 -->
@@ -173,9 +183,12 @@
           <div class="pa-3">
             <AiChatInput
               v-model="inputText"
-              v-model:selected-model-id="selectedModelId"
+              :selected-model-id="selectedModelId"
               v-model:auth-mode="authMode"
               :model-options="modelOptions"
+              :attachments="pendingAttachments"
+              :image-input-enabled="selectedModelSupportsImage"
+              :can-upload-local="isLoggedIn"
               :is-waiting-for-response="isWaitingForResponse"
               :mcp-servers="mcpServers"
               :mcp-loading="mcpLoading"
@@ -187,6 +200,10 @@
               @add-mcp="openAddMcpDialog"
               @edit-mcp="openEditMcpDialog"
               @delete-mcp="deleteMcpServer"
+              @update:selected-model-id="changeSelectedModel"
+              @add-netdisk-image="addNetdiskImage"
+              @add-local-files="addLocalFiles"
+              @remove-attachment="removePendingAttachment"
             />
             <!-- 底部 Token 用量与上下文占用状态栏，无用量数据时自动隐藏 -->
             <AiUsageStatusBar :usage="conversationUsage" :model="selectedModel" />
@@ -199,13 +216,14 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted, watch, Teleport, nextTick } from 'vue'
-import type { IdType } from 'sfc-common/model'
-import type { AiAuthMode, AiTokenUsage, ChatTurn, ConversationEntry, LlmModel, McpAvailableItem, McpServerDetail, ModelSelectItem, ProviderWithModelsVo, AiConversation, ConversationHistoryVo, PermissionRequest } from '../model'
+import type { FileInfo, IdType } from 'sfc-common/model'
+import type { AiAuthMode, AiTokenUsage, ChatAttachmentDraft, ChatTurn, ConversationEntry, ConversationHistoryVo, LlmModel, McpAvailableItem, McpServerDetail, MediaAttachmentDisplay, MediaAttachmentRef, MediaAttachmentVo, ModelSelectItem, PermissionRequest, ProviderWithModelsVo, AiConversation } from '../model'
 // FloatingAction（全局悬浮操作项容器）、FLOATING_ACTION_ORDER（排序权重）、APP_OVERLAY_ROOT_ID（常驻覆盖层容器 id）均来自白名单路径 sfc-common/components
 import { UserAvatar, FloatingAction, FLOATING_ACTION_ORDER, APP_OVERLAY_ROOT_ID } from 'sfc-common/components'
 import ConversationList from './ConversationList.vue'
 import AiAssistantTurn from './AiAssistantTurn.vue'
 import AiChatInput from './AiChatInput.vue'
+import AiMediaGallery from './AiMediaGallery.vue'
 import AiUsageStatusBar from './AiUsageStatusBar.vue'
 import McpServerFormVue from './McpServerForm.vue'
 import { aiChatService, AiChatSession } from '../core/AiChatService'
@@ -216,21 +234,27 @@ import {
   applyTextPayload,
   applyToolCallEnd,
   buildConversationFromHistory,
+  createChatId,
   createChatTurn,
   createSystemNotice,
   finishTurnLocally,
   mergeTokenUsage,
   normalizeTokenUsage
 } from '../core/ChatTurnModel'
-import { QueryApi, ConversationApi, McpServerApi } from '../api'
+import { AttachmentApi, QueryApi, ConversationApi, McpServerApi } from '../api'
 import SfcUtils from 'sfc-common/utils/SfcUtils'
 import { useAutoScroll } from '../composables/useAutoScroll'
+import { isSupportedImageFileName } from '../core/media'
 
 /** AI 助手抽屉宽度（px）：抽屉本体宽度与打开时 main 的右侧留白共用该值，避免两处硬编码不一致 */
 const DRAWER_WIDTH = 480
 
 const drawerOpen = ref(false)
 const inputText = ref('')
+/** 等待发送的图片附件草稿 */
+const pendingAttachments = ref<ChatAttachmentDraft[]>([])
+/** 当前会话活动上下文是否仍含图片；用于前端模型切换门禁，最终以后端校验为准 */
+const activeConversationHasImages = ref(false)
 /** 按用户发送轮次分组后的对话内容，系统提示保持原有先后顺序。 */
 const entries = ref<ConversationEntry[]>([])
 const providersWithModels = ref<ProviderWithModelsVo[]>([])
@@ -396,22 +420,62 @@ const modelOptions = computed<ModelSelectItem[]>(() => {
   return options
 })
 
-/** 当前下拉框选中的完整模型配置，供上下文上限计算与气泡展示使用。 */
-const selectedModel = computed<LlmModel | null>(() => {
-  if (selectedModelId.value == null) {
+/**
+ * 按模型 ID 查找当前用户可见的模型配置。
+ *
+ * @param modelId 模型 ID
+ * @returns 模型配置；未找到时为 null
+ */
+function findModelById(modelId: IdType | null | undefined): LlmModel | null {
+  if (modelId == null) {
     return null
   }
   for (const pm of providersWithModels.value) {
     for (const model of pm.models) {
-      if (model.id === selectedModelId.value) {
+      if (model.id === modelId) {
         return model
       }
     }
   }
   return null
-})
+}
+
+/**
+ * 判断模型配置是否声明支持图片输入。
+ *
+ * @param model 模型配置
+ * @returns 声明包含 image 模态时为 true
+ */
+function modelSupportsImage(model: LlmModel | null | undefined): boolean {
+  return Boolean(model?.inputModalities?.some(value => value?.toLowerCase() === 'image'))
+}
+
+/**
+ * 查找第一个声明支持图片输入的可用模型 ID。
+ *
+ * @returns 可用模型 ID；没有时返回 null
+ */
+function findFirstImageModelId(): IdType | null {
+  for (const pm of providersWithModels.value) {
+    for (const model of pm.models) {
+      if (modelSupportsImage(model) && model.id != null) {
+        return model.id
+      }
+    }
+  }
+  return null
+}
+
+/** 当前下拉框选中的完整模型配置，供上下文上限计算与气泡展示使用。 */
+const selectedModel = computed<LlmModel | null>(() => findModelById(selectedModelId.value))
+
+/** 当前所选模型是否支持图片输入 */
+const selectedModelSupportsImage = computed(() => modelSupportsImage(selectedModel.value))
 
 const uid = computed(() => getContext().session.value.user.id)
+
+/** 当前用户是否已登录（本地上传仅登录用户可用） */
+const isLoggedIn = computed(() => ConditionFunction.hasLogin(getContext()))
 
 onMounted(() => {
   loadModels()
@@ -578,6 +642,255 @@ async function loadConversations() {
   }
 }
 
+/** 单个用户轮次最多可添加的图片数量（与后端默认策略一致） */
+const MAX_TURN_IMAGE_COUNT = 4
+/** 单个用户轮次可添加图片的合计字节上限（20 MiB） */
+const MAX_TURN_IMAGE_BYTES = 20 * 1024 * 1024
+/** 单张图片的字节上限（10 MiB） */
+const MAX_SINGLE_IMAGE_BYTES = 10 * 1024 * 1024
+
+/**
+ * 从请求异常或业务错误值中提取适合展示的提示信息。
+ *
+ * @param err 原始错误
+ * @param fallback 缺省提示
+ * @returns 用户可读的错误文本
+ */
+function getAttachmentErrorMessage(err: unknown, fallback: string): string {
+  if (typeof err === 'string') {
+    return err
+  }
+  if (err && typeof err === 'object') {
+    const value = err as { msg?: string; message?: string }
+    return value.msg || value.message || fallback
+  }
+  return fallback
+}
+
+/**
+ * 清空待发送图片并释放仅用于本地预览的 object URL。
+ */
+function clearPendingAttachments(): void {
+  for (const attachment of pendingAttachments.value) {
+    if (attachment.previewUrl?.startsWith('blob:')) {
+      URL.revokeObjectURL(attachment.previewUrl)
+    }
+  }
+  pendingAttachments.value = []
+}
+
+/**
+ * 释放当前消息列表中仅用于本地预览的 object URL。
+ */
+function releaseConversationPreviewUrls(): void {
+  for (const entry of entries.value) {
+    if (entry.type !== 'turn') {
+      continue
+    }
+    for (const attachment of entry.turn.userAttachments || []) {
+      if (attachment.previewUrl?.startsWith('blob:')) {
+        URL.revokeObjectURL(attachment.previewUrl)
+      }
+    }
+  }
+}
+
+/**
+ * 移除待发送列表中指定的一张图片，不删除服务端已经上传的原件。
+ *
+ * @param clientId 图片草稿 ID
+ */
+function removePendingAttachment(clientId: string): void {
+  const target = pendingAttachments.value.find(item => item.clientId === clientId)
+  if (!target) {
+    return
+  }
+  if (target.previewUrl?.startsWith('blob:')) {
+    URL.revokeObjectURL(target.previewUrl)
+  }
+  pendingAttachments.value = pendingAttachments.value.filter(item => item.clientId !== clientId)
+}
+
+/**
+ * 校验新增图片是否超过本轮数量、单图大小与合计大小上限。
+ *
+ * @param name 文件名（用于提示）
+ * @param size 文件字节数
+ * @returns 超限时的提示；可添加时返回 null
+ */
+function validateNewImage(name: string, size: number): string | null {
+  if (pendingAttachments.value.length >= MAX_TURN_IMAGE_COUNT) {
+    return `每个用户轮次最多添加 ${MAX_TURN_IMAGE_COUNT} 张图片`
+  }
+  if (size > MAX_SINGLE_IMAGE_BYTES) {
+    return `图片「${name}」超过单图 10 MiB 上限`
+  }
+  const currentTotal = pendingAttachments.value.reduce(
+    (total, item) => total + (Number(item.size) || 0), 0
+  )
+  if (currentTotal + size > MAX_TURN_IMAGE_BYTES) {
+    return '本轮图片合计不能超过 20 MiB'
+  }
+  return null
+}
+
+/**
+ * 上传用户从本机选择的图片，并在全部完成后进入待发送列表。
+ *
+ * @param files 用户选择的本地文件
+ */
+async function addLocalFiles(files: File[]): Promise<void> {
+  if (!isLoggedIn.value) {
+    SfcUtils.snackbar('请先登录后上传附件')
+    return
+  }
+  if (!selectedModelSupportsImage.value) {
+    SfcUtils.snackbar('当前模型不支持图片输入')
+    return
+  }
+  for (const file of files) {
+    const limitError = validateNewImage(file.name, file.size)
+    if (limitError) {
+      SfcUtils.snackbar(limitError)
+      continue
+    }
+    const clientId = createChatId('attachment')
+    const draft: ChatAttachmentDraft = {
+      clientId,
+      source: 'attachment',
+      modality: 'image',
+      name: file.name,
+      mimeType: file.type || undefined,
+      size: file.size,
+      previewUrl: URL.createObjectURL(file),
+      uploading: true
+    }
+    pendingAttachments.value.push(draft)
+    try {
+      const res = await SfcUtils.request(AttachmentApi.upload(file))
+      const uploaded = (res.data as any).data as MediaAttachmentVo
+      const target = pendingAttachments.value.find(item => item.clientId === clientId)
+      if (!target) {
+        continue
+      }
+      target.attachmentId = uploaded.attachmentId
+      target.name = uploaded.name || target.name
+      target.mimeType = uploaded.mimeType
+      target.size = uploaded.size
+      target.uploading = false
+    } catch (err) {
+      const target = pendingAttachments.value.find(item => item.clientId === clientId)
+      if (target?.previewUrl?.startsWith('blob:')) {
+        URL.revokeObjectURL(target.previewUrl)
+      }
+      pendingAttachments.value = pendingAttachments.value.filter(item => item.clientId !== clientId)
+      SfcUtils.snackbar(getAttachmentErrorMessage(err, '上传图片失败'))
+    }
+  }
+}
+
+/**
+ * 从指定网盘区域选择一张图片并加入待发送列表。
+ *
+ * @param disk 网盘区域 public/private
+ */
+async function addNetdiskImage(disk: 'public' | 'private'): Promise<void> {
+  if (!selectedModelSupportsImage.value) {
+    SfcUtils.snackbar('当前模型不支持图片输入')
+    return
+  }
+  if (pendingAttachments.value.length >= MAX_TURN_IMAGE_COUNT) {
+    SfcUtils.snackbar(`每个用户轮次最多添加 ${MAX_TURN_IMAGE_COUNT} 张图片`)
+    return
+  }
+  if (disk === 'private' && !isLoggedIn.value) {
+    SfcUtils.snackbar('请先登录后选择私人网盘图片')
+    return
+  }
+  const routePath = getContext().routeInfo.value.curr?.path || ''
+  const areaBase = disk === 'public' ? '/public' : '/private'
+  const initialPath = routePath === areaBase
+    ? '/'
+    : routePath.startsWith(`${areaBase}/`) ? routePath.substring(areaBase.length) : '/'
+  try {
+    const result = await SfcUtils.selectFile({
+      uid: disk === 'public' ? 0 : uid.value,
+      path: initialPath || '/',
+      title: disk === 'public' ? '选择公共网盘图片' : '选择私人网盘图片',
+      filter: (file: FileInfo) => file.dir || isSupportedImageFileName(file.name),
+      selectType: 'file',
+      requireFile: true,
+      readOnly: true
+    })
+    const selected = result.file?.[0]
+    if (!selected || selected.dir) {
+      return
+    }
+    const size = Number(selected.size) || 0
+    const limitError = validateNewImage(selected.name, size)
+    if (limitError) {
+      SfcUtils.snackbar(limitError)
+      return
+    }
+    let previewUrl: string | undefined
+    try {
+      previewUrl = result.fileListContext.getFileUrl(selected)
+        || result.fileListContext.getThumbnailUrl(selected)
+    } catch (previewError) {
+      console.warn('获取网盘图片预览地址失败', previewError)
+    }
+    pendingAttachments.value.push({
+      clientId: createChatId('attachment'),
+      source: 'netdisk',
+      modality: 'image',
+      name: selected.name,
+      size,
+      disk,
+      path: result.path,
+      previewUrl
+    })
+  } catch (err) {
+    if (err !== 'cancel') {
+      console.error('选择网盘图片失败', err)
+      SfcUtils.snackbar(getAttachmentErrorMessage(err, '选择网盘图片失败'))
+    }
+  }
+}
+
+/**
+ * 切换当前模型；若本轮已有图片或会话活动上下文含图，阻止切到不支持图片的模型。
+ *
+ * @param modelId 目标模型 ID
+ */
+function changeSelectedModel(modelId: IdType): void {
+  const nextModel = findModelById(modelId)
+  if (!modelSupportsImage(nextModel)) {
+    if (pendingAttachments.value.length > 0) {
+      SfcUtils.snackbar('当前有已选图片，请先移除图片或继续选择支持图片的模型')
+      return
+    }
+    if (activeConversationHasImages.value) {
+      SfcUtils.snackbar('当前会话的上下文包含图片，请新开会话后再使用不支持图片的模型')
+      return
+    }
+  }
+  selectedModelId.value = modelId
+}
+
+/**
+ * 恢复含图片会话时，如果当前模型不支持图片则切到第一个可用的图片模型。
+ */
+function ensureImageCapableModelForConversation(): void {
+  if (!activeConversationHasImages.value || selectedModelSupportsImage.value) {
+    return
+  }
+  const firstImageModelId = findFirstImageModelId()
+  if (firstImageModelId != null) {
+    selectedModelId.value = firstImageModelId
+    SfcUtils.snackbar('当前会话上下文包含图片，已切换为支持图片的模型')
+  }
+}
+
 /**
  * 断开当前 WebSocket 连接并重置会话状态。
  */
@@ -609,8 +922,11 @@ async function enterConversation(conv: AiConversation) {
 
   // 断开当前 WS 连接
   disconnectSession()
+  clearPendingAttachments()
+  activeConversationHasImages.value = false
 
   // 清空消息并设置当前对话 ID；历史加载完成前不保留旧会话的本地轮次与用量。
+  releaseConversationPreviewUrls()
   entries.value = []
   activeTurnId = null
   resetConversationUsage()
@@ -624,6 +940,9 @@ async function enterConversation(conv: AiConversation) {
     entries.value = buildConversationFromHistory(data)
     // 恢复历史会话累计 Token 用量与最新上下文占用
     committedUsage.value = normalizeTokenUsage(data.usage)
+    activeConversationHasImages.value = (data.activeModalities || [])
+      .some(modality => modality.toLowerCase() === 'image')
+    ensureImageCapableModelForConversation()
   } catch (e) {
     console.error('加载历史消息失败', e)
     SfcUtils.snackbar('加载历史消息失败')
@@ -641,7 +960,21 @@ async function enterConversation(conv: AiConversation) {
  * 开启新会话：断开 WS → 清空消息 → 重置状态 → 切换到 chat 模式。
  */
 function startNewSession() {
+  resetConversationState(true)
+}
+
+/**
+ * 重置会话运行态；发送首条消息时可保留尚未清空的待发送图片。
+ *
+ * @param clearAttachments 是否同时清空待发送图片
+ */
+function resetConversationState(clearAttachments: boolean): void {
   disconnectSession()
+  if (clearAttachments) {
+    clearPendingAttachments()
+  }
+  releaseConversationPreviewUrls()
+  activeConversationHasImages.value = false
   entries.value = []
   activeTurnId = null
   resetConversationUsage()
@@ -752,6 +1085,9 @@ async function ensureSession(sessionId?: string): Promise<AiChatSession> {
       // 工具结束只更新本轮内的同 ID 调用，保留成功、失败和中止状态。
       if (turn) {
         applyToolCallEnd(turn, resp.data)
+        if (resp.data.attachments && resp.data.attachments.length > 0) {
+          activeConversationHasImages.value = true
+        }
       }
     } else if (resp.type == 'PERMISSION_REQUEST') {
       // 收到权限审批请求
@@ -924,11 +1260,46 @@ onUnmounted(() => {
 
 async function sendMessage() {
   const text = inputText.value.trim()
-  if (!text || selectedModelId.value == null || isWaitingForResponse.value) return
+  const drafts = pendingAttachments.value.slice()
+  if (selectedModelId.value == null || isWaitingForResponse.value) return
+  if (!text && drafts.length === 0) return
+  if (drafts.some(item => item.uploading || (item.source === 'attachment' && !item.attachmentId))) {
+    SfcUtils.snackbar('图片仍在上传，请稍候')
+    return
+  }
+  if (drafts.length > 0 && !selectedModelSupportsImage.value) {
+    SfcUtils.snackbar('当前模型不支持图片输入，请移除图片或切换模型')
+    return
+  }
+  if (!selectedModelSupportsImage.value && activeConversationHasImages.value) {
+    SfcUtils.snackbar('当前会话的上下文包含图片，请新开会话或选择支持图片的模型')
+    return
+  }
+  const attachmentRefs: MediaAttachmentRef[] = drafts.map(item => item.source === 'attachment'
+    ? {
+        modality: item.modality,
+        source: 'attachment',
+        attachmentId: item.attachmentId
+      }
+    : {
+        modality: item.modality,
+        source: 'netdisk',
+        disk: item.disk,
+        path: item.path,
+        name: item.name
+      })
+  const displayAttachments: MediaAttachmentDisplay[] = drafts.map(item => ({
+    attachmentId: item.attachmentId,
+    modality: item.modality,
+    mimeType: item.mimeType,
+    name: item.name,
+    size: item.size,
+    previewUrl: item.previewUrl
+  }))
 
   // 如果在列表模式，自动开启新会话，并切换到 chat 模式防止后续消息再次触发
   if (viewMode.value === 'list') {
-    startNewSession()
+    resetConversationState(false)
     viewMode.value = 'chat'
   }
   // 如果历史面板打开，关闭它
@@ -937,10 +1308,11 @@ async function sendMessage() {
   }
 
   inputText.value = ''
+  pendingAttachments.value = []
 
   // 发送即创建处理轮次：用户正文、后续思考/工具和终态都会归入这一轮。
   activeTurnUsage.value = null
-  const turn = createChatTurn(text, Date.now())
+  const turn = createChatTurn(text, Date.now(), displayAttachments)
   addTurn(turn)
   isWaitingForResponse.value = true
   nextTick(scrollToBottom)
@@ -956,9 +1328,13 @@ async function sendMessage() {
       type: 'CHAT',
       data: {
         content: text,
-        modelId: selectedModelId.value!
+        modelId: selectedModelId.value!,
+        ...(attachmentRefs.length > 0 ? { attachments: attachmentRefs } : {})
       }
     })
+    if (displayAttachments.length > 0) {
+      activeConversationHasImages.value = true
+    }
   } catch (e) {
     console.error('发送 AI 消息失败', e)
     const failedTurn = findTurnById(turn.id)

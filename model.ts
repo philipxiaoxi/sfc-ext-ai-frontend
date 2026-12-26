@@ -19,6 +19,60 @@ export type ChatTurnStatus = 'running' | 'completed' | 'stopped' | 'failed' | 'i
 /** 工具调用生命周期状态。 */
 export type ToolCallStatus = 'pending' | 'SUCCESS' | 'ERROR' | 'CANCELLED'
 
+/** 可展示的媒体附件；previewUrl 仅用于当前页面尚未从服务端恢复的图片 */
+export interface MediaAttachmentDisplay {
+  /** 服务端附件 ID；网盘图片在本次发送尚未收到历史回执时可为空 */
+  attachmentId?: string
+  /** 媒体模态标识 */
+  modality: string
+  /** MIME 类型 */
+  mimeType?: string
+  /** 原始文件名 */
+  name: string
+  /** 原始字节数 */
+  size?: number | string | null
+  /** 本地预览地址（object URL 或网盘文件地址） */
+  previewUrl?: string
+}
+
+/** 服务端返回的附件元数据 */
+export interface MediaAttachmentVo extends MediaAttachmentDisplay {
+  /** 服务端附件 ID */
+  attachmentId: string
+  /** 服务端识别出的 MIME 类型 */
+  mimeType: string
+}
+
+/** CHAT 报文中的媒体附件引用 */
+export interface MediaAttachmentRef {
+  /** 媒体模态标识 */
+  modality: string
+  /** netdisk 或 attachment */
+  source: 'netdisk' | 'attachment'
+  /** 已上传附件 ID（source=attachment） */
+  attachmentId?: string
+  /** 网盘类型 public/private（source=netdisk） */
+  disk?: 'public' | 'private'
+  /** 网盘文件所在目录 */
+  path?: string
+  /** 网盘文件名 */
+  name?: string
+}
+
+/** 输入区尚未发送的附件草稿 */
+export interface ChatAttachmentDraft extends MediaAttachmentDisplay {
+  /** 前端临时稳定 ID，用于移除与更新上传状态 */
+  clientId: string
+  /** 附件来源 */
+  source: 'netdisk' | 'attachment'
+  /** 网盘类型（source=netdisk） */
+  disk?: 'public' | 'private'
+  /** 网盘目录路径（source=netdisk） */
+  path?: string
+  /** 是否正在上传本地图片 */
+  uploading?: boolean
+}
+
 /** 单段思考内容，属于一个 AI 处理轮次。 */
 export interface ReasoningProcessItem {
   /** 处理项类型，用于和正文、工具调用区分 */
@@ -65,6 +119,8 @@ export interface ToolProcessItem {
   status: ToolCallStatus
   /** 客户端首次收到本次工具调用的毫秒时间戳，历史记录可能不存在 */
   createdAt?: number
+  /** 本次工具读取并直接送入模型的媒体附件 */
+  attachments?: MediaAttachmentVo[]
 }
 
 /** 处理块时间线中有序排列的一种内容。 */
@@ -85,6 +141,8 @@ export interface ChatTurn {
   id: string
   /** 用户发送的消息正文；仅异常历史数据可能为空 */
   userContent: string
+  /** 用户本轮显式发送的媒体附件 */
+  userAttachments?: MediaAttachmentDisplay[]
   /** 按发生顺序排列的处理项 */
   items: ChatTurnItem[]
   /** 轮次生命周期状态 */
@@ -213,6 +271,8 @@ export interface ConversationHistoryVo {
   messages: HistoryMessageVo[]
   /** 当前会话累计 Token 用量及最近一次上下文占用快照；无统计记录时不存在 */
   usage?: UsageUpdatePayload | null
+  /** 仍留在活动上下文中的媒体模态（压缩淘汰后的旧图片不会返回） */
+  activeModalities?: string[]
 }
 
 /** 单次工具调用的完整详情（对应后端 ToolCallDetailVo） */
@@ -225,6 +285,8 @@ export interface ToolCallDetailVo {
   arguments?: string | null
   /** 工具执行结果（JSON 序列化字符串） */
   result?: string | null
+  /** 工具调用直接送入模型的媒体附件 */
+  attachments?: MediaAttachmentVo[]
 }
 
 /** 历史消息 VO（对应后端 HistoryMessageVo，含新增的历史结束记录） */
@@ -257,6 +319,8 @@ export interface HistoryMessageVo {
   groupDurations?: Array<number | string>
   /** 本轮冻结的 Token 用量与最新上下文快照（done），缺失时不存在 */
   usage?: UsageUpdatePayload | null
+  /** 用户消息或工具调用直接送入模型的媒体附件 */
+  attachments?: MediaAttachmentVo[]
 }
 
 /** 权限审批请求（UI 显示用） */
