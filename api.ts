@@ -4,6 +4,8 @@ import type {
   AiConversation,
   ConversationHistoryVo,
   LlmModel,
+  LlmModelDiscoverParam,
+  LlmModelDiscoveryResult,
   LlmProvider,
   McpAvailableItem,
   McpServerDetail,
@@ -88,6 +90,19 @@ export namespace ProviderApi {
       method: 'post',
       params: { id }
     }).then(res => res.data)
+  }
+
+  /**
+   * 使用当前表单中的提供商连接草稿获取模型列表及 OpenRouter 元数据
+   * @param param 模型发现请求参数
+   */
+  export function discoverModels(param: LlmModelDiscoverParam): CommonRequest<LlmModelDiscoveryResult> {
+    return {
+      url: `${providerPrefix}/discoverModels`,
+      method: 'post',
+      data: param,
+      headers: { 'Content-Type': 'application/json' }
+    }
   }
 }
 

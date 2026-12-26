@@ -34,6 +34,23 @@
         />
       </v-col>
     </v-row>
+    <v-row>
+      <v-col cols="12">
+        <div class="text-subtitle-2 font-weight-medium mb-1">支持的输入模态</div>
+        <div class="d-flex flex-wrap ga-2">
+          <v-checkbox
+            v-for="option in LLM_MODEL_INPUT_MODALITY_OPTIONS"
+            :key="option.value"
+            v-model="selectedKnownModalities"
+            :label="option.label"
+            :value="option.value"
+            color="primary"
+            hide-details
+            density="compact"
+          />
+        </div>
+      </v-col>
+    </v-row>
   </base-form>
 </template>
 
@@ -42,6 +59,7 @@ import { CommonForm, defineForm } from 'sfc-common'
 import { Validators } from 'sfc-common'
 import { computed } from 'vue'
 import type { LlmModel } from '../model'
+import { LLM_MODEL_INPUT_MODALITY_OPTIONS } from '../utils/llmModel'
 
 const formRef = ref() as Ref<CommonForm>
 
@@ -84,6 +102,7 @@ const formInst = defineForm({
     modelId: '',
     contextLength: null as number | null,
     reasoningEffect: '',
+    inputModalities: [] as string[],
     llmProviderId: props.providerId,
     uid: props.uid
   } as LlmModel,
@@ -100,6 +119,23 @@ const formInst = defineForm({
 })
 
 const { formData, actions, validators, loadingRef, loadingManager } = formInst
+
+/**
+ * 已知输入模态的复选绑定值，写入时保留 OpenRouter 等来源的未知模态值
+ */
+const selectedKnownModalities = computed({
+  get(): string[] {
+    const current = formData.inputModalities || []
+    return LLM_MODEL_INPUT_MODALITY_OPTIONS
+      .map(option => option.value)
+      .filter(value => current.includes(value))
+  },
+  set(values: string[]) {
+    const knownValues = new Set(LLM_MODEL_INPUT_MODALITY_OPTIONS.map(option => option.value))
+    const unknownValues = (formData.inputModalities || []).filter(value => !knownValues.has(value))
+    formData.inputModalities = [...values, ...unknownValues]
+  }
+})
 
 /**
  * 以 k 为单位的上下文长度双向绑定。
@@ -119,6 +155,8 @@ const contextLengthK = computed({
 // 编辑模式：回填初始值
 if (props.initValue) {
   Object.assign(formData, props.initValue)
+  // 复制输入模态数组，避免直接修改传入的初始对象
+  formData.inputModalities = [...(props.initValue.inputModalities || [])]
 }
 
 defineExpose(formInst)

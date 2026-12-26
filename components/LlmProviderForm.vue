@@ -18,13 +18,14 @@
     <v-row>
       <v-col cols="12">
         <v-select
-          v-model="formData.adapter"
+          :model-value="formData.adapter"
           label="适配器"
           :items="adapterOptions"
           item-title="name"
           item-value="id"
           :rules="validators.adapter"
           :loading="adapterLoading"
+          @update:model-value="onAdapterChange"
         >
           <template #item="{ props: itemProps, item }">
             <v-list-item v-bind="itemProps" :title="item.name">
@@ -82,9 +83,18 @@
 
     <!-- 模型管理 -->
     <v-divider class="my-3" />
-    <div class="d-flex align-center mb-2">
+    <div class="d-flex align-center flex-wrap ga-2 mb-2">
       <span class="text-subtitle-1 font-weight-medium">模型</span>
       <v-spacer />
+      <v-btn
+        color="primary"
+        variant="text"
+        size="small"
+        :loading="discoveringModels"
+        @click="discoverModels"
+      >
+        获取模型列表
+      </v-btn>
       <v-btn
         color="primary"
         size="small"
@@ -115,6 +125,22 @@
               color="primary"
             >
               {{ model.reasoningEffect }}
+            </v-chip>
+          </template>
+          <template
+            v-for="(modality, modalityIndex) in model.inputModalities || []"
+            :key="modality + '-' + modalityIndex"
+          >
+            <span
+              v-if="getInputModalityIcon(modality)"
+              class="d-inline-flex align-center ml-1"
+              :title="getInputModalityLabel(modality)"
+              :aria-label="getInputModalityLabel(modality)"
+            >
+              <v-icon :icon="getInputModalityIcon(modality)" size="small" />
+            </span>
+            <v-chip v-else size="x-small" class="ml-1">
+              {{ modality }}
             </v-chip>
           </template>
         </v-list-item-title>
@@ -152,9 +178,22 @@
 <script setup lang="ts">
 import { CommonForm, defineForm } from 'sfc-common'
 import { Validators } from 'sfc-common'
-import type { AdapterInfo, LlmModel, LlmProvider } from '../model'
+import { nextTick } from 'vue'
+import type {
+  AdapterInfo,
+  LlmModel,
+  LlmModelDiscoveryItem,
+  LlmModelDiscoveryResult,
+  LlmProvider
+} from '../model'
 import { AdapterApi, ProviderApi, ModelApi } from '../api'
 import LlmModelFormVue from './LlmModelForm.vue'
+import LlmModelDiscoveryDialogVue from './LlmModelDiscoveryDialog.vue'
+import {
+  formatContextLength,
+  getInputModalityIcon,
+  getInputModalityLabel
+} from '../utils/llmModel'
 
 const formRef = ref() as Ref<CommonForm>
 
@@ -181,6 +220,9 @@ const adapterOptions = ref<AdapterInfo[]>([])
 /** 适配器列表加载中 */
 const adapterLoading = ref(false)
 
+/** 是否正在获取提供商模型列表 */
+const discoveringModels = ref(false)
+
 /**
  * 加载适配器列表
  */
@@ -196,24 +238,33 @@ async function loadAdapters() {
   }
 }
 
+/**
+ * 用户主动切换适配器时同步表单值，并使用新适配器的默认请求地址覆盖当前 baseUrl。
+ * 编辑回显和适配器列表加载不会调用该方法，不会重置已有地址。
+ * @param adapterId 新选中的适配器 ID
+ */
+function onAdapterChange(adapterId: string | null) {
+  const selectedAdapter = adapterId || ''
+  formData.adapter = selectedAdapter
+  const defaultBaseUrl = adapterOptions.value
+    .find(adapter => adapter.id === selectedAdapter)
+    ?.defaultConfig?.baseUrl
+  if (defaultBaseUrl) {
+    formData.baseUrl = defaultBaseUrl
+  }
+}
+
 /** 当前已添加的模型列表（未持久化，随提供商一起保存） */
 const models = ref<LlmModel[]>([])
 
 /**
- * 将上下文长度数值格式化为可读的 K/M 单位
- * @param val 原始上下文长度值（单位: token）
+ * 从字符串或请求错误对象中提取用户可读的错误消息
+ * @param error 原始错误
+ * @param fallback 兜底提示
  */
-function formatContextLength(val: number | undefined | null): string {
-  if (val == null) return ''
-  if (val >= 1_000_000) {
-    const m = val / 1_000_000
-    return (m % 1 === 0 ? m.toFixed(0) : m.toFixed(1)) + 'M'
-  }
-  if (val >= 1000) {
-    const k = val / 1000
-    return (k % 1 === 0 ? k.toFixed(0) : k.toFixed(1)) + 'K'
-  }
-  return `${val} ctx`
+function getErrorMessage(error: any, fallback: string): string {
+  if (typeof error === 'string' && error) return error
+  return error?.msg || error?.message || fallback
 }
 
 /**
@@ -285,18 +336,129 @@ async function removeModel(idx: number) {
 
 /**
  * 加载当前提供商的模型列表
+ * @returns 加载成功返回 true，失败返回 false
  */
-async function loadModels() {
-  if (!props.initValue?.id) {
+async function loadModels(): Promise<boolean> {
+  if (props.initValue?.id == null) {
     // 新增模式下，模型尚未持久化，由本地列表管理
-    return
+    return true
   }
   try {
     const res = await ModelApi.getList(props.initValue.id)
     models.value = (res as any).data || []
+    return true
   } catch {
-    // 静默处理
+    return false
   }
+}
+
+/**
+ * 将一个发现到的模型加入当前提供商：已保存时立即持久化，未保存时暂存本地。
+ * @param item 待添加的模型条目
+ * @returns 是否添加成功或该模型已存在
+ */
+async function addDiscoveredModel(item: LlmModelDiscoveryItem): Promise<boolean> {
+  if (models.value.some(model => model.modelId === item.modelId)) {
+    window.SfcUtils.snackbar(`模型 ${item.modelId} 已存在`)
+    return true
+  }
+  const providerId = props.initValue?.id
+  const modelData: LlmModel = {
+    llmProviderId: providerId ?? 0,
+    modelId: item.modelId,
+    contextLength: item.contextLength ?? undefined,
+    inputModalities: [...(item.inputModalities || [])],
+    uid: props.uid
+  }
+  if (providerId == null) {
+    models.value.push(modelData)
+    window.SfcUtils.snackbar(`已添加模型 ${item.modelId}`)
+    return true
+  }
+  try {
+    const saveRes = await ModelApi.save(modelData)
+    const saved = (saveRes as any)?.data || saveRes
+    if (!saved) {
+      throw new Error('保存模型失败')
+    }
+    models.value.push(saved as LlmModel)
+    window.SfcUtils.snackbar(`已添加模型 ${item.modelId}`)
+    return true
+  } catch (err: any) {
+    window.SfcUtils.snackbar(getErrorMessage(err, '添加模型失败'))
+    return false
+  }
+}
+
+/**
+ * 过滤当前提供商已配置模型后打开模型列表对话框
+ * @param result 后端模型发现结果
+ */
+function openDiscoveryDialog(result: LlmModelDiscoveryResult) {
+  const configuredIds = new Set(models.value.map(model => model.modelId))
+  const candidates = (result.models || [])
+    .filter(item => !configuredIds.has(item.modelId))
+    .map(item => ({
+      ...item,
+      inputModalities: [...(item.inputModalities || [])]
+    }))
+  window.SfcUtils.openComponentDialog(LlmModelDiscoveryDialogVue, {
+    title: '获取模型列表',
+    props: {
+      candidates,
+      openRouterAvailable: result.openRouterAvailable,
+      metadataWarning: result.metadataWarning,
+      addCandidate: addDiscoveredModel
+    },
+    showConfirm: false,
+    showCancel: true,
+    contentMaxHeight: '70vh',
+    extraDialogOptions: {
+      cancelText: '关闭',
+      maxWidth: '760px'
+    }
+  })
+}
+
+/**
+ * 使用当前表单草稿获取模型列表，加载成功后打开候选模型对话框
+ */
+async function discoverModels() {
+  if (discoveringModels.value) return
+  if (!(formData.baseUrl || '').trim() && !(formData.modelListUrl || '').trim()) {
+    window.SfcUtils.snackbar('请先填写请求地址或模型列表请求地址')
+    return
+  }
+  discoveringModels.value = true
+  const loading = window.SfcUtils.loadingDialog({ msg: '正在获取模型列表和元数据…' })
+  let result: LlmModelDiscoveryResult | undefined
+  try {
+    if (props.initValue?.id != null) {
+      const modelsLoaded = await loadModels()
+      if (!modelsLoaded) {
+        window.SfcUtils.snackbar('加载已配置模型失败，无法进行去重')
+        return
+      }
+    }
+    const res = await window.SfcUtils.request(ProviderApi.discoverModels({
+      baseUrl: formData.baseUrl,
+      apiKey: formData.apiKey,
+      modelListUrl: formData.modelListUrl,
+      customHeader: formData.customHeader
+    }))
+    result = (res as any).data?.data as LlmModelDiscoveryResult | undefined
+    if (!result) {
+      throw new Error('获取模型列表返回数据为空')
+    }
+  } catch (err: any) {
+    window.SfcUtils.snackbar(getErrorMessage(err, '获取模型列表失败'))
+  } finally {
+    loading.close()
+    discoveringModels.value = false
+  }
+  if (!result) return
+  await nextTick()
+  openDiscoveryDialog(result)
 }
 
 /**

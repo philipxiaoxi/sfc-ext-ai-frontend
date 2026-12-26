@@ -137,6 +137,14 @@ export interface AdapterInfo {
   name: string
   /** 图标标识（Material Icon / URL / base64） */
   icon: string
+  /** 适配器默认配置，供前端自动填充可扩展的默认项 */
+  defaultConfig?: AdapterDefaultConfig
+}
+
+/** LLM 适配器默认配置 */
+export interface AdapterDefaultConfig {
+  /** 默认请求地址 */
+  baseUrl?: string
 }
 
 /** LLM 提供商 */
@@ -277,10 +285,46 @@ export interface LlmModel {
   contextLength?: number
   /** 思考模式 */
   reasoningEffect?: string
+  /** 支持的输入模态列表 */
+  inputModalities?: string[]
   /** 创建时间 */
   createAt?: Date
   /** 更新时间 */
   updateAt?: Date
+}
+
+/** 获取 LLM 提供商模型列表的草稿请求参数 */
+export interface LlmModelDiscoverParam {
+  /** 提供商 API 请求地址 */
+  baseUrl: string
+  /** API 密钥 */
+  apiKey: string
+  /** 模型列表完整请求地址；为空时使用 baseUrl 拼接 /models */
+  modelListUrl?: string
+  /** 自定义请求头，JSON 对象字符串 */
+  customHeader?: string
+}
+
+/** 模型发现结果中的单个模型条目 */
+export interface LlmModelDiscoveryItem {
+  /** 提供商返回的模型标识 */
+  modelId: string
+  /** 最大上下文长度（token），未知时为 null */
+  contextLength: number | null
+  /** 支持的输入模态，未知时为空数组 */
+  inputModalities: string[]
+  /** 是否匹配到 OpenRouter 模型元数据 */
+  metadataMatched: boolean
+}
+
+/** 获取 LLM 提供商模型列表的响应结果 */
+export interface LlmModelDiscoveryResult {
+  /** 模型列表 */
+  models: LlmModelDiscoveryItem[]
+  /** 本次是否有可用的 OpenRouter 元数据 */
+  openRouterAvailable: boolean
+  /** OpenRouter 元数据不可用时的降级提示 */
+  metadataWarning?: string | null
 }
 
 /** 敏感工具调用状态（对应后端 SensitiveToolCallStatus 枚举） */
