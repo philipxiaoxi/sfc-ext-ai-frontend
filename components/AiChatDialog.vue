@@ -99,7 +99,9 @@
                       :attachments="entry.turn.userAttachments"
                       :class="{ 'mb-2': entry.turn.userContent?.trim() }"
                     />
-                    <div v-if="entry.turn.userContent?.trim()" class="user-message-text">{{ entry.turn.userContent.trim() }}</div>
+                    <div v-if="entry.turn.userContent?.trim()" class="user-message-text">
+                      <AiMessageContent :content="entry.turn.userContent.trim()" />
+                    </div>
                   </div>
                 </div>
 
@@ -189,6 +191,8 @@
               :attachments="pendingAttachments"
               :image-input-enabled="selectedModelSupportsImage"
               :can-upload-local="isLoggedIn"
+              :is-logged-in="isLoggedIn"
+              :uid="uid"
               :is-waiting-for-response="isWaitingForResponse"
               :mcp-servers="mcpServers"
               :mcp-loading="mcpLoading"
@@ -224,6 +228,7 @@ import ConversationList from './ConversationList.vue'
 import AiAssistantTurn from './AiAssistantTurn.vue'
 import AiChatInput from './AiChatInput.vue'
 import AiMediaGallery from './AiMediaGallery.vue'
+import AiMessageContent from './AiMessageContent.vue'
 import AiUsageStatusBar from './AiUsageStatusBar.vue'
 import McpServerFormVue from './McpServerForm.vue'
 import { aiChatService, AiChatSession } from '../core/AiChatService'

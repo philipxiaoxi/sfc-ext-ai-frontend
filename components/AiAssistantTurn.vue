@@ -9,7 +9,7 @@
         :conversation-id="conversationId"
       />
       <div v-else class="assistant-answer message-bubble px-4">
-        <MarkdownView :content="segment.item.content" class="ai-markdown" />
+        <MarkdownView :content="renderAssistantContent(segment.item.content)" class="ai-markdown" />
       </div>
     </template>
 
@@ -32,6 +32,7 @@ import { computed } from 'vue'
 import { MarkdownView } from 'sfc-common/components'
 import type { ChatTurn, FoldProcessItem, TextProcessItem } from '../model'
 import { formatElapsedTime } from '../core/ChatTurnModel'
+import { renderFileReferencesInMarkdown } from '../core/fileReference'
 import AiProcessBlock from './AiProcessBlock.vue'
 
 /**
@@ -115,6 +116,16 @@ const segments = computed<TurnSegment[]>(() => {
   flushProcess()
   return result
 })
+
+/**
+ * 将助手回复中的网盘文件引用令牌转换为高亮标签，再交给 MarkdownView 渲染。
+ *
+ * @param content 助手回复的原始 Markdown 正文
+ * @returns 引用令牌已转换的 Markdown 正文
+ */
+function renderAssistantContent(content: string): string {
+  return renderFileReferencesInMarkdown(content)
+}
 
 /** 当前轮次是否包含至少一个思考/工具折叠组。 */
 const hasProcessSegment = computed(() => {
