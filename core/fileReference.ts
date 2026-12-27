@@ -78,6 +78,29 @@ export function getFileNameFromPath(path: string): string {
 }
 
 /**
+ * 判断网盘引用路径是否指向目录。
+ *
+ * 目录引用使用以 `/` 结尾的完整路径标识，例如 `/文档/报告/`。
+ *
+ * @param path 网盘引用路径
+ * @returns 指向目录时返回 true
+ */
+export function isDirectoryReferencePath(path: string): boolean {
+  const normalized = normalizeNetdiskPath(path)
+  return normalized !== '/' && normalized.endsWith('/')
+}
+
+/**
+ * 判断网盘引用是否指向目录。
+ *
+ * @param reference 网盘引用
+ * @returns 目录引用返回 true，文件引用返回 false
+ */
+export function isDirectoryFileReference(reference: NetdiskFileReference): boolean {
+  return isDirectoryReferencePath(reference.path)
+}
+
+/**
  * 创建用于高亮展示的网盘文件引用对象。
  *
  * @param disk 网盘区域
@@ -96,6 +119,24 @@ export function createNetdiskFileReference(
     path: normalizedPath,
     name: name || getFileNameFromPath(normalizedPath)
   }
+}
+
+/**
+ * 创建用于高亮展示的网盘目录引用对象。
+ *
+ * @param disk 网盘区域
+ * @param path 目录完整路径
+ * @param name 目录名称；缺省时从路径末尾提取
+ * @returns 路径以 `/` 结尾的目录引用
+ */
+export function createNetdiskDirectoryReference(
+  disk: FileReferenceDisk,
+  path: string,
+  name?: string
+): NetdiskFileReference {
+  const normalizedPath = normalizeNetdiskPath(path)
+  const directoryPath = normalizedPath.endsWith('/') ? normalizedPath : `${normalizedPath}/`
+  return createNetdiskFileReference(disk, directoryPath, name)
 }
 
 /**
@@ -239,7 +280,10 @@ function replaceFileReferencesWithHtml(text: string): string {
     const title = escapeHtml(formatFileReferenceTitle(reference))
     const name = escapeHtml(reference.name)
     const path = escapeHtml(reference.path)
-    return `<span class="ai-file-ref" title="${title}" aria-label="${title}" data-file-ref="true" data-file-disk="${reference.disk}" data-file-path="${path}"><i class="mdi mdi-file-document-outline ai-file-ref__icon" aria-hidden="true"></i><span class="ai-file-ref__name">${name}</span></span>`
+    const isDirectory = isDirectoryFileReference(reference)
+    const icon = isDirectory ? 'mdi-folder-outline' : 'mdi-file-document-outline'
+    const directoryClass = isDirectory ? ' is-directory' : ''
+    return `<span class="ai-file-ref is-interactive${directoryClass}" role="button" tabindex="0" title="${title}" aria-label="${title}" data-file-ref="true" data-file-disk="${reference.disk}" data-file-path="${path}"><i class="mdi ${icon} ai-file-ref__icon" aria-hidden="true"></i><span class="ai-file-ref__name">${name}</span></span>`
   })
 }
 

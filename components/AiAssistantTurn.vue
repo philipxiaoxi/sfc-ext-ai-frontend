@@ -8,7 +8,12 @@
         :running="segment.running"
         :conversation-id="conversationId"
       />
-      <div v-else class="assistant-answer message-bubble px-4">
+      <div
+        v-else
+        class="assistant-answer message-bubble px-4"
+        @click="onAssistantContentClick"
+        @keydown="onAssistantContentKeydown"
+      >
         <MarkdownView :content="renderAssistantContent(segment.item.content)" class="ai-markdown" />
       </div>
     </template>
@@ -32,7 +37,12 @@ import { computed } from 'vue'
 import { MarkdownView } from 'sfc-common/components'
 import type { ChatTurn, FoldProcessItem, TextProcessItem } from '../model'
 import { formatElapsedTime } from '../core/ChatTurnModel'
-import { renderFileReferencesInMarkdown } from '../core/fileReference'
+import {
+  createNetdiskFileReference,
+  renderFileReferencesInMarkdown,
+  type NetdiskFileReference
+} from '../core/fileReference'
+import { openNetdiskFileReference } from '../core/openFileReference'
 import AiProcessBlock from './AiProcessBlock.vue'
 
 /**
@@ -125,6 +135,64 @@ const segments = computed<TurnSegment[]>(() => {
  */
 function renderAssistantContent(content: string): string {
   return renderFileReferencesInMarkdown(content)
+}
+
+/**
+ * 从事件目标向上查找网盘引用标签并解析为文件引用。
+ *
+ * @param target 事件目标
+ * @returns 命中的引用标签元素与网盘引用；未命中时返回 null
+ */
+function findReferenceFromEvent(target: EventTarget | null): {
+  element: HTMLElement
+  reference: NetdiskFileReference
+} | null {
+  if (!(target instanceof Element)) {
+    return null
+  }
+  const element = target.closest<HTMLElement>('.ai-file-ref[data-file-disk][data-file-path]')
+  if (!element) {
+    return null
+  }
+  const { fileDisk, filePath } = element.dataset
+  if ((fileDisk !== 'public' && fileDisk !== 'private') || !filePath) {
+    return null
+  }
+  return {
+    element,
+    reference: createNetdiskFileReference(fileDisk, filePath)
+  }
+}
+
+/**
+ * 点击助手回复中的网盘引用标签时触发打开动作。
+ *
+ * @param event 鼠标事件
+ */
+function onAssistantContentClick(event: MouseEvent): void {
+  const hit = findReferenceFromEvent(event.target)
+  if (!hit) {
+    return
+  }
+  event.preventDefault()
+  void openNetdiskFileReference(hit.reference)
+}
+
+/**
+ * 使用键盘 Enter 或空格激活助手回复中的网盘引用标签。
+ *
+ * @param event 键盘事件
+ */
+function onAssistantContentKeydown(event: KeyboardEvent): void {
+  if (event.key !== 'Enter' && event.key !== ' ') {
+    return
+  }
+  const hit = findReferenceFromEvent(event.target)
+  if (!hit) {
+    return
+  }
+  event.preventDefault()
+  void openNetdiskFileReference(hit.reference)
 }
 
 /** 当前轮次是否包含至少一个思考/工具折叠组。 */

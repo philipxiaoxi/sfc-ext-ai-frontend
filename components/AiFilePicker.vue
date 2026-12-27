@@ -81,7 +81,8 @@
     </div>
     <div class="file-picker__footer">
       <span>↑↓ 选择</span>
-      <span>Enter / Tab 确认</span>
+      <span>Enter 引用</span>
+      <span>Tab / → 进入目录</span>
       <span>Backspace 返回上级</span>
       <span>Esc 关闭</span>
     </div>
@@ -93,6 +94,7 @@ import { computed, nextTick, onBeforeUnmount, ref, watch, type PropType } from '
 import type { FileInfo, IdType } from 'sfc-common/model'
 import SfcUtils from 'sfc-common/utils/SfcUtils'
 import {
+  createNetdiskDirectoryReference,
   createNetdiskFileReference,
   getFileReferenceDiskLabel,
   normalizeNetdiskPath,
@@ -406,9 +408,11 @@ function movePickerActive(delta: number): void {
 }
 
 /**
- * 确认当前高亮条目（Enter / Tab 的共同动作）。
+ * 将当前高亮条目作为引用交给父组件。
+ *
+ * 高亮目录时引用目录本身；根级网盘入口没有可引用的路径，仍进入对应网盘。
  */
-function confirmPickerActive(): void {
+function selectActiveItem(): void {
   if (pickerLoading.value || pickerError.value) {
     return
   }
@@ -420,7 +424,38 @@ function confirmPickerActive(): void {
 }
 
 /**
- * 执行条目的默认动作：进入网盘/目录，或把文件交给父组件插入引用。
+ * 按 Tab 前进：进入高亮的网盘或目录，高亮文件时直接引用文件本身。
+ */
+function enterActiveItem(): void {
+  if (pickerLoading.value || pickerError.value) {
+    return
+  }
+  const item = pickerItemsView.value[pickerActiveIndex.value]
+  if (!item || item.disabled) {
+    return
+  }
+  enterPickerItem(item)
+}
+
+/**
+ * 按右方向键进入高亮的网盘或目录；高亮文件时不做处理。
+ */
+function enterActiveDirectory(): void {
+  if (pickerLoading.value || pickerError.value) {
+    return
+  }
+  const item = pickerItemsView.value[pickerActiveIndex.value]
+  if (!item || item.disabled || item.kind === 'file') {
+    return
+  }
+  enterPickerItem(item)
+}
+
+/**
+ * 把当前高亮条目插入为引用。
+ *
+ * 高亮目录时引用目录本身（路径以 `/` 结尾），高亮文件时引用文件；
+ * 根级网盘入口没有可引用的路径，仍进入对应网盘。
  *
  * @param item 目标条目
  */
@@ -434,25 +469,47 @@ function selectPickerItem(item: FilePickerItem): void {
     }
     return
   }
-  if (item.kind === 'dir') {
-    enterPickerDirectory(item.name)
-    return
-  }
   const disk = pickerDisk.value
   if (disk === null) {
     return
   }
   const path = joinNetdiskPath(pickerPath.value, item.name)
+  if (item.kind === 'dir') {
+    emit('select', createNetdiskDirectoryReference(disk, path, item.name))
+    return
+  }
   emit('select', createNetdiskFileReference(disk, path, item.name))
 }
 
 /**
- * 鼠标点击条目时执行其默认动作。
+ * 进入高亮的网盘或目录；高亮文件时引用文件本身。
+ *
+ * @param item 目标条目
+ */
+function enterPickerItem(item: FilePickerItem): void {
+  if (item.disabled) {
+    return
+  }
+  if (item.kind === 'disk') {
+    if (item.disk) {
+      enterPickerDisk(item.disk)
+    }
+    return
+  }
+  if (item.kind === 'dir') {
+    enterPickerDirectory(item.name)
+    return
+  }
+  selectPickerItem(item)
+}
+
+/**
+ * 鼠标点击条目时进入网盘/目录，或引用文件。
  *
  * @param item 被点击的条目
  */
 function onPickerItemClick(item: FilePickerItem): void {
-  selectPickerItem(item)
+  enterPickerItem(item)
 }
 
 /**
@@ -481,8 +538,12 @@ onBeforeUnmount(() => {
 defineExpose({
   /** 上下移动高亮条目 */
   moveActive: movePickerActive,
-  /** 确认当前高亮条目 */
-  confirmActive: confirmPickerActive,
+  /** 将当前高亮条目作为引用（Enter） */
+  confirmActive: selectActiveItem,
+  /** 进入高亮网盘/目录，高亮文件时引用文件（Tab） */
+  enterActive: enterActiveItem,
+  /** 进入高亮网盘/目录（右方向键） */
+  enterDirectory: enterActiveDirectory,
   /** 返回上一级 */
   goToParent,
   /** 重置到网盘选择根级 */

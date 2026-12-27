@@ -454,6 +454,7 @@ import type { AiAuthMode, ChatAttachmentDraft, McpAvailableItem, ModelSelectItem
 import {
   formatFileReferenceTitle,
   formatFileReferenceToken,
+  isDirectoryFileReference,
   splitFileReferences,
   type NetdiskFileReference
 } from '../core/fileReference'
@@ -629,7 +630,7 @@ let pickerTriggerOffset = 0
 let isComposing = false
 
 /** 输入区域的占位提示文案 */
-const editorPlaceholder = '输入消息...（输入 @ 引用网盘文件，Enter 发送，Shift+Enter 换行）'
+const editorPlaceholder = '输入消息...（输入 @ 引用网盘文件/文件夹，Enter 发送，Shift+Enter 换行）'
 
 /** 待发送图片是否达到本轮上限 */
 const atMaxAttachments = computed(() => props.attachments.length >= MAX_ATTACHMENTS)
@@ -903,8 +904,12 @@ function createFileReferenceChipElement(reference: NetdiskFileReference): HTMLEl
   const title = formatFileReferenceTitle(reference)
   chip.setAttribute('title', title)
   chip.setAttribute('aria-label', title)
+  const isDirectory = isDirectoryFileReference(reference)
+  if (isDirectory) {
+    chip.classList.add('is-directory')
+  }
   const icon = document.createElement('i')
-  icon.className = 'mdi mdi-file-document-outline ai-file-ref__icon'
+  icon.className = `mdi ${isDirectory ? 'mdi-folder-outline' : 'mdi-file-document-outline'} ai-file-ref__icon`
   icon.setAttribute('aria-hidden', 'true')
   const name = document.createElement('span')
   name.className = 'ai-file-ref__name'
@@ -1417,9 +1422,16 @@ function onEditorKeydown(event: KeyboardEvent): void {
         filePickerRef.value?.moveActive(-1)
         return
       case 'Enter':
-      case 'Tab':
         event.preventDefault()
         filePickerRef.value?.confirmActive()
+        return
+      case 'Tab':
+        event.preventDefault()
+        filePickerRef.value?.enterActive()
+        return
+      case 'ArrowRight':
+        event.preventDefault()
+        filePickerRef.value?.enterDirectory()
         return
       case 'Backspace':
         event.preventDefault()
