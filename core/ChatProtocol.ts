@@ -10,6 +10,7 @@
  */
 
 import { IdType } from 'sfc-common/model'
+import type { MediaAttachmentRef, MediaAttachmentVo } from '../model'
 
 // ────────────────────────── 用户消息类型 ──────────────────────────
 
@@ -57,6 +58,8 @@ export interface ChatPayload {
   modelId: IdType
   /** 聊天消息内容 */
   content: string
+  /** 本轮显式附带的媒体附件引用；纯文本消息可省略 */
+  attachments?: MediaAttachmentRef[]
 }
 
 // ────────────────────────── 响应 Payload ──────────────────────────
@@ -171,6 +174,8 @@ export interface ToolCallEndPayload {
 
   /** 错误信息（`ERROR` 或 `CANCELLED` 时有值） */
   errorMessage?: string
+  /** 工具读取并加入会话上下文的媒体附件 */
+  attachments?: MediaAttachmentVo[]
 }
 
 /**

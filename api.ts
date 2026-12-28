@@ -12,11 +12,34 @@ import type {
   McpServerSaveParam,
   McpTestResult,
   McpToggleParam,
+  MediaAttachmentVo,
   ProviderWithModelsVo,
   SensitiveToolCallQueryParam,
   SensitiveToolCallRecord,
   ToolCallDetailVo
 } from './model'
+
+// ────────────────────────── AI 附件 API ──────────────────────────
+
+/** AI 附件 API 前缀 */
+const attachmentPrefix = '/service/sfc-ai-service/ai/attachment'
+
+/** AI 对话附件相关 API */
+export namespace AttachmentApi {
+  /**
+   * 上传一张本地图片作为待发送附件
+   * @param file 图片文件
+   */
+  export function upload(file: File): CommonRequest<MediaAttachmentVo> {
+    const formData = new FormData()
+    formData.set('file', file)
+    return {
+      url: `${attachmentPrefix}/upload`,
+      method: 'post',
+      data: formData
+    }
+  }
+}
 
 // ────────────────────────── LLM 适配器 API ──────────────────────────
 

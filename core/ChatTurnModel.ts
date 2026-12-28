@@ -6,6 +6,7 @@ import type {
   ConversationEntry,
   ConversationHistoryVo,
   HistoryMessageVo,
+  MediaAttachmentDisplay,
   SystemNoticeEntry,
   ToolCallStatus
 } from '../model'
@@ -50,12 +51,18 @@ export function createSystemNotice(content: string): SystemNoticeEntry {
  *
  * @param userContent 用户本次发送的正文
  * @param startedAt 开始计时的毫秒时间戳；历史轮次没有实时起点时省略
+ * @param userAttachments 本轮显式发送的媒体附件
  * @returns 初始为处理中的轮次
  */
-export function createChatTurn(userContent: string, startedAt?: number): ChatTurn {
+export function createChatTurn(
+  userContent: string,
+  startedAt?: number,
+  userAttachments: MediaAttachmentDisplay[] = []
+): ChatTurn {
   return {
     id: createChatId('turn'),
     userContent,
+    ...(userAttachments.length > 0 ? { userAttachments } : {}),
     items: [],
     status: 'running',
     ...(startedAt == null ? {} : { startedAt })
@@ -143,6 +150,9 @@ export function applyToolCallEnd(turn: ChatTurn, payload: ToolCallEndPayload): b
       item.resultTooLarge = payload.resultTooLarge
       item.errorMessage = payload.errorMessage
       item.status = payload.status
+      if (payload.attachments && payload.attachments.length > 0) {
+        item.attachments = payload.attachments
+      }
       return true
     }
   }
@@ -332,6 +342,7 @@ function createHistoryToolItem(message: HistoryMessageVo): ChatTurnItem {
     arguments: message.arguments || '',
     result: message.result,
     errorMessage: message.errorMessage,
+    ...(message.attachments && message.attachments.length > 0 ? { attachments: message.attachments } : {}),
     status: normalizeHistoryToolStatus(message.status)
   }
 }
@@ -364,7 +375,7 @@ export function buildConversationFromHistory(history?: ConversationHistoryVo | n
 
   for (const message of history?.messages ?? []) {
     if (message.role === 'user') {
-      currentTurn = createChatTurn(message.content || '')
+      currentTurn = createChatTurn(message.content || '', undefined, message.attachments || [])
       currentTurn.status = 'unknown'
       result.push({ type: 'turn', turn: currentTurn })
       continue

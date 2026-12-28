@@ -42,6 +42,11 @@
         class="ml-2"
       />
     </button>
+    <AiMediaGallery
+      v-if="tool.attachments?.length"
+      :attachments="tool.attachments"
+      class="tool-media mt-1 mb-1"
+    />
     <div v-if="expanded" class="tool-detail mt-1">
       <pre class="tool-args-pre tip pa-2 ma-0"><template v-if="showLargeArgumentsLink">IN: （参数较大，<button type="button" class="tool-result-link" :disabled="loadingDetail" @click="viewToolDetail">{{ loadingDetail ? '加载中...' : '点击查看' }}</button>）</template><template v-else>IN: {{ tool.arguments }}</template>
 <template v-if="showLargeResultLink">OUT: （结果较大，<button type="button" class="tool-result-link" :disabled="loadingDetail" @click="viewToolDetail">{{ loadingDetail ? '加载中...' : '点击查看' }}</button>）</template><template v-else>OUT: {{ output }}</template></pre>
@@ -55,6 +60,7 @@ import SfcUtils from 'sfc-common/utils/SfcUtils'
 import { ConversationApi } from '../api'
 import type { ToolCallDetailVo, ToolProcessItem } from '../model'
 import ToolResultPreviewDialog from './ToolResultPreviewDialog.vue'
+import AiMediaGallery from './AiMediaGallery.vue'
 
 /**
  * 单次工具调用的展示组件属性。
@@ -186,6 +192,10 @@ async function viewToolDetail(): Promise<void> {
 }
 
 .tool-detail {
+  padding-left: 20px;
+}
+
+.tool-media {
   padding-left: 20px;
 }
 
